@@ -49,6 +49,10 @@ final class AppSettings: ObservableObject {
     /// "paste the base URL and go" work.
     @Published var requireKey: Bool = false
 
+    /// Free-text label for the local gateway key, shown on the 密钥 screen so a
+    /// user with several clients can tell which key was handed to which device.
+    @Published var keyNote: String = ""
+
     /// 网关总开关。
     ///
     /// 关掉 = 停止监听 + 停止后台保活 + 不再发起任何上游请求。
@@ -69,6 +73,7 @@ final class AppSettings: ObservableObject {
         static let gatewayKey = "gateway.key"
         static let requireKey = "gateway.requireKey"
         static let gatewayEnabled = "gateway.enabled"
+        static let keyNote = "gateway.keyNote"
     }
 
     init() {
@@ -100,6 +105,7 @@ final class AppSettings: ObservableObject {
         if defaults.object(forKey: Keys.gatewayEnabled) != nil {
             gatewayEnabled = defaults.bool(forKey: Keys.gatewayEnabled)
         }
+        keyNote = defaults.string(forKey: Keys.keyNote) ?? ""
     }
 
     func save() {
@@ -111,6 +117,7 @@ final class AppSettings: ObservableObject {
         defaults.set(gatewayKey, forKey: Keys.gatewayKey)
         defaults.set(requireKey, forKey: Keys.requireKey)
         defaults.set(gatewayEnabled, forKey: Keys.gatewayEnabled)
+        defaults.set(keyNote, forKey: Keys.keyNote)
     }
 
     static func makeKey() -> String {
