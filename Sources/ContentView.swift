@@ -26,7 +26,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .upstream:   return "上游配置"
         case .usage:      return "用量"
         case .logs:       return "请求记录"
-        case .runtimeLog: return "运行日志"
+        case .runtimeLog: return "系统日志"
         case .points:     return "积分构成"
         case .earn:       return "积分获取"
         case .tasks:      return "任务中心"
@@ -34,7 +34,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .prompt:     return "提示词"
         case .disguise:   return "身份伪装"
         case .keys:       return "密钥"
-        case .settings:   return "配置"
+        case .settings:   return "设置"
         case .selfTest:   return "自检"
         }
     }
@@ -357,7 +357,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.5.0 · 本地 iOS")
+                Text("v1.6.0 · 本地 iOS")
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -1824,7 +1824,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.5.0")
+                keyValue("版本", "1.6.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
