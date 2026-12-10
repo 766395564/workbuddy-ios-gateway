@@ -95,7 +95,26 @@ final class GatewayEngine: ObservableObject {
 
         server = s
         s.chatHandler = { [weak self] model, messages, reply in
-            self?.runChat(model: model, messages: messages, reply: reply)
+            guard let self = self else { return }
+            // Usage accounting lives here, not in HTTPServer: only this layer
+            // owns the counters and knows the round-trip start time.
+            let started = Date()
+            self.runChat(model: model, messages: messages) { payload in
+                let isError = payload["error"] != nil
+                let choices = payload["choices"] as? [[String: Any]]
+                let message = choices?.first?["message"] as? [String: Any]
+                let content = message?["content"] as? String ?? ""
+                let u = payload["usage"] as? [String: Any]
+                self.usage.record(
+                    model: model,
+                    ok: !isError,
+                    latency: Date().timeIntervalSince(started),
+                    chars: content.count,
+                    promptTokens: GatewayEngine.int(u?["prompt_tokens"]) ?? 0,
+                    completionTokens: GatewayEngine.int(u?["completion_tokens"]) ?? 0
+                )
+                reply(payload)
+            }
         }
         s.modelProvider = { [weak self] in
             guard let self = self else {
@@ -908,27 +927,9 @@ final class HTTPServer {
         // The reply lands well after this function returns. The connection is
         // left open (nothing cancels it until respondRaw sends), so a slow
         // upstream turn still reaches the caller.
-        let started = Date()
         handler(model, messages) { [weak self] payload in
             guard let self = self else { return }
             let isError = payload["error"] != nil
-
-            // Local usage counters. This is the only place that knows the model
-            // id, the round-trip time and the token counts at once, so the
-            // 用量 screen reads from here instead of re-parsing the log ring.
-            let choices = payload["choices"] as? [[String: Any]]
-            let message = choices?.first?["message"] as? [String: Any]
-            let content = message?["content"] as? String ?? ""
-            let u = payload["usage"] as? [String: Any]
-            self.usage.record(
-                model: model,
-                ok: !isError,
-                latency: Date().timeIntervalSince(started),
-                chars: content.count,
-                promptTokens: Self.int(u?["prompt_tokens"]) ?? 0,
-                completionTokens: Self.int(u?["completion_tokens"]) ?? 0
-            )
-
             self.respondJSON(conn, status: isError ? 502 : 200, object: payload)
         }
     }
