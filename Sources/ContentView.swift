@@ -1,16 +1,17 @@
-﻿import SwiftUI
+import SwiftUI
 import UIKit
 
 // MARK: - pages
 
 enum PanelPage: String, CaseIterable, Identifiable {
-    case overview, endpoints, models, logs, selfTest, settings
+    case overview, upstream, endpoints, models, logs, selfTest, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview:  return "概览"
+        case .upstream:  return "上游"
         case .endpoints: return "接口"
         case .models:    return "模型"
         case .logs:      return "请求记录"
@@ -22,6 +23,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview:  return "square.grid.2x2"
+        case .upstream:  return "antenna.radiowaves.left.and.right"
         case .endpoints: return "link"
         case .models:    return "cpu"
         case .logs:      return "list.bullet.rectangle"
@@ -32,9 +34,9 @@ enum PanelPage: String, CaseIterable, Identifiable {
 
     var group: String {
         switch self {
-        case .overview, .endpoints, .models: return "核心资源"
-        case .logs, .selfTest:               return "观测统计"
-        case .settings:                      return "任务与系统"
+        case .overview, .upstream, .endpoints, .models: return "核心资源"
+        case .logs, .selfTest:                          return "观测统计"
+        case .settings:                                 return "任务与系统"
         }
     }
 
@@ -53,6 +55,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var upstream: UpstreamConfig
     @EnvironmentObject var engine: GatewayEngine
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -63,6 +66,8 @@ struct ContentView: View {
     @State private var page: PanelPage = .overview
     @State private var drawerOpen = false
     @State private var copied = false
+    /// Page transition token; bumping it re-runs the entrance animation.
+    @State private var pageToken = 0
 
     private var drawerWidth: CGFloat {
         let w = UIScreen.main.bounds.width
@@ -87,18 +92,25 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
+            LiquidBackground(animated: scenePhase == .active)
+
             // main column
             VStack(spacing: 0) {
                 topBar
-                Divider().background(Theme.border(scheme))
+                Divider().opacity(0.0)
                 ScrollView {
                     VStack(spacing: 12) {
                         pageContent
+                            .id(pageToken)
+                            .transition(.asymmetric(
+                                insertion: .opacity.combined(with: .offset(y: 12)),
+                                removal: .opacity
+                            ))
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
                 }
-                .background(Theme.background(scheme))
+                .background(Color.clear)
             }
 
             // scrim
@@ -125,10 +137,10 @@ struct ContentView: View {
                     )
             }
         }
-        .background(Theme.background(scheme).ignoresSafeArea())
         .onAppear {
             if !engine.isRunning { engine.start() }
             if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+            if upstream.isConfigured { engine.refreshUpstream() }
         }
         .onChange(of: scenePhase) { phase in
             settings.save()
@@ -144,41 +156,72 @@ struct ContentView: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             Button {
-                withAnimation(.easeOut(duration: 0.2)) { drawerOpen.toggle() }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { drawerOpen.toggle() }
             } label: {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Theme.muted(scheme))
-                    .frame(width: 32, height: 32)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme).opacity(0.8))
+                    .frame(width: 34, height: 34)
+                    .background(
+                        Circle().fill(Theme.glassTint(scheme))
+                    )
+                    .overlay(
+                        Circle().strokeBorder(Theme.glassRim(scheme), lineWidth: 1)
+                    )
+                    .glassPressable()
             }
+            .buttonStyle(.plain)
 
-            Text(page.title)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(Theme.foreground(scheme))
-
-            if engine.isRunning {
-                Text("运行 \(engine.uptimeText)")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.muted(scheme))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(page.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme))
+                if engine.isRunning {
+                    Text("已运行 \(engine.uptimeText)")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.muted(scheme))
+                }
             }
 
             Spacer()
 
-            // status dot
-            Circle()
-                .fill(engine.isRunning ? Theme.success : Theme.danger)
-                .frame(width: 7, height: 7)
+            statusDot
 
             Button(action: cycleTheme) {
                 Image(systemName: themeSymbol)
-                    .font(.system(size: 14))
-                    .foregroundColor(Theme.muted(scheme))
-                    .frame(width: 32, height: 32)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(Theme.foreground(scheme).opacity(0.75))
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Theme.glassTint(scheme)))
+                    .overlay(Circle().strokeBorder(Theme.glassRim(scheme), lineWidth: 1))
+                    .glassPressable()
             }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 52)
-        .background(Theme.background(scheme))
+        .padding(.horizontal, 12)
+        .frame(height: 56)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Theme.glassRim(scheme))
+                .frame(height: 0.5)
+                .opacity(0.7)
+        }
+    }
+
+    /// Status light with a soft halo that pulses while the server is up.
+    private var statusDot: some View {
+        ZStack {
+            Circle()
+                .fill((engine.isRunning ? Theme.success : Theme.danger).opacity(0.25))
+                .frame(width: 18, height: 18)
+                .blur(radius: 3)
+            Circle()
+                .fill(engine.isRunning ? Theme.success : Theme.danger)
+                .frame(width: 7, height: 7)
+                .shadow(color: engine.isRunning ? Theme.success.opacity(0.7) : .clear, radius: 4)
+        }
+        .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: engine.requestCount)
     }
 
     private var themeSymbol: String {
@@ -205,7 +248,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v0.3.1 · 本地 iOS")
+                Text("v0.4.0 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -248,36 +291,61 @@ struct ContentView: View {
             .padding(.bottom, bottomInset + 10)
         }
         .frame(maxHeight: .infinity)
-        .background(Theme.background(scheme))
+        .background(.ultraThinMaterial)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Theme.border(scheme)).frame(width: 1)
+            Rectangle()
+                .fill(Theme.glassRim(scheme))
+                .frame(width: 0.5)
+                .opacity(0.8)
         }
+        .shadow(color: Theme.glassShadow(scheme).opacity(0.5), radius: 24, x: 6, y: 0)
     }
 
     private func navItem(_ p: PanelPage) -> some View {
         Button {
+            if page == p {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { drawerOpen = false }
+                return
+            }
             page = p
-            withAnimation(.easeOut(duration: 0.18)) { drawerOpen = false }
+            pageToken += 1
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drawerOpen = false }
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: p.symbol)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: page == p ? .semibold : .regular))
                     .frame(width: 18)
                 Text(p.title)
                     .font(.system(size: 13, weight: page == p ? .medium : .regular))
                 Spacer()
+                if page == p {
+                    Circle()
+                        .fill(Theme.accent)
+                        .frame(width: 4, height: 4)
+                        .shadow(color: Theme.accent.opacity(0.8), radius: 4)
+                }
             }
             .foregroundColor(page == p ? Theme.foreground(scheme) : Theme.muted(scheme))
             .padding(.horizontal, 13)
-            .frame(height: 36)
-            .background(page == p ? Theme.surface(scheme) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(page == p ? Theme.border(scheme) : Color.clear, lineWidth: 1)
-            )
+            .frame(height: 38)
+            .background {
+                if page == p {
+                    RoundedRectangle(cornerRadius: Theme.pillRadius, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.pillRadius, style: .continuous)
+                                .strokeBorder(Theme.glassRim(scheme), lineWidth: 1)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.pillRadius, style: .continuous)
+                                .fill(Theme.accent.opacity(0.10))
+                        )
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Theme.pillRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .glassPressable()
     }
 
     // MARK: pages
@@ -286,11 +354,155 @@ struct ContentView: View {
     private var pageContent: some View {
         switch page {
         case .overview:  overviewPage
+        case .upstream:  upstreamPage
         case .endpoints: endpointsPage
         case .models:    modelsPage
         case .logs:      logsPage
         case .selfTest:  selfTestPage
         case .settings:  settingsPage
+        }
+    }
+
+    // 上游
+    private var upstreamPage: some View {
+        VStack(spacing: 12) {
+            PanelCard {
+                HStack(spacing: 8) {
+                    Text("上游状态")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.foreground(scheme))
+                    Spacer()
+                    StatusPill(
+                        text: engine.upstreamOk ? "可用" : (upstream.isConfigured ? "待验证" : "未配置"),
+                        color: engine.upstreamOk ? Theme.success : (upstream.isConfigured ? Theme.warning : Theme.muted(scheme))
+                    )
+                }
+                Text(engine.upstreamStatus)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(engine.upstreamOk ? Theme.success : Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider().background(Theme.border(scheme))
+
+                Button {
+                    upstream.save()
+                    engine.refreshUpstream()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bolt.horizontal.circle")
+                            .font(.system(size: 12))
+                        Text("测试连接并刷新模型")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.accent.opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Theme.accent.opacity(0.35), lineWidth: 1)
+                    )
+                    .foregroundColor(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .glassPressable()
+            }
+
+            PanelCard(title: "凭据", subtitle: "令牌只存在本机,不会写入仓库") {
+                VStack(alignment: .leading, spacing: 10) {
+                    fieldRow("上游地址", text: $upstream.baseURL, mono: true, placeholder: "https://work.trae.cn")
+                    secureRow("accessToken", text: $upstream.accessToken)
+                    secureRow("deviceToken", text: $upstream.deviceToken)
+                    fieldRow("userId", text: $upstream.userId, mono: true, placeholder: "可留空")
+                }
+                Divider().background(Theme.border(scheme))
+                HStack(spacing: 6) {
+                    Image(systemName: upstream.isConfigured ? "checkmark.shield" : "exclamationmark.shield")
+                        .font(.system(size: 11))
+                    Text(upstream.statusSummary)
+                        .font(.system(size: 11))
+                }
+                .foregroundColor(upstream.isConfigured ? Theme.success : Theme.warning)
+            }
+
+            PanelCard(title: "客户端标识", subtitle: "描述性请求头") {
+                VStack(alignment: .leading, spacing: 10) {
+                    fieldRow("X-Client-Product", text: $upstream.clientProduct, mono: true, placeholder: "workbuddy")
+                    fieldRow("X-Client-Version", text: $upstream.clientVersion, mono: true, placeholder: "1.0.0")
+                    fieldRow("X-Client-Platform", text: $upstream.clientPlatform, mono: true, placeholder: "web")
+                    fieldRow("X-IDE-Name", text: $upstream.ideName, mono: true, placeholder: "workbuddy")
+                }
+            }
+
+            PanelCard(title: "对话诊断", subtitle: "最近一次上游事件的原始片段") {
+                if engine.lastRawEvents.isEmpty {
+                    Text("还没有发起过对话")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted(scheme))
+                } else {
+                    ForEach(Array(engine.lastRawEvents.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(Theme.muted(scheme))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private func fieldRow(_ label: String, text: Binding<String>, mono: Bool = false, placeholder: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(Theme.muted(scheme))
+            TextField(placeholder, text: text)
+                .font(mono ? .system(size: 11.5, design: .monospaced) : .system(size: 12.5))
+                .foregroundColor(Theme.foreground(scheme))
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Theme.glassRim(scheme), lineWidth: 1)
+                )
+        }
+    }
+
+    private func secureRow(_ label: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                Spacer()
+                Text(UpstreamConfig.mask(text.wrappedValue))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(Theme.muted(scheme).opacity(0.8))
+            }
+            SecureField("粘贴令牌", text: text)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundColor(Theme.foreground(scheme))
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Theme.glassRim(scheme), lineWidth: 1)
+                )
         }
     }
 
@@ -306,7 +518,7 @@ struct ContentView: View {
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
-                            .background(engine.isRunning ? Theme.surface(scheme) : Theme.accent)
+                            .background(engine.isRunning ? Theme.glassTint(scheme) : Theme.accent)
                             .foregroundColor(engine.isRunning ? Theme.danger : .white)
                             .clipShape(Capsule())
                             .overlay(
@@ -350,7 +562,7 @@ struct ContentView: View {
                             .font(.system(size: 11, weight: .medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Theme.surface(scheme))
+                            .background(Theme.glassTint(scheme))
                             .foregroundColor(Theme.accent)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(Theme.border(scheme), lineWidth: 1))
@@ -386,6 +598,43 @@ struct ContentView: View {
                 if !keepAlive.lastError.isEmpty {
                     Text(keepAlive.lastError).font(.system(size: 10.5)).foregroundColor(Theme.danger)
                 }
+            }
+
+            PanelCard {
+                HStack(spacing: 8) {
+                    Text("上游转发")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.foreground(scheme))
+                    Spacer()
+                    StatusPill(
+                        text: engine.upstreamOk ? "已连接" : (upstream.isConfigured ? "待验证" : "未配置"),
+                        color: engine.upstreamOk ? Theme.success : (upstream.isConfigured ? Theme.warning : Theme.muted(scheme))
+                    )
+                }
+                Text(engine.upstreamStatus)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    page = .upstream
+                    pageToken += 1
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("配置上游")
+                            .font(.system(size: 12, weight: .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Theme.accent.opacity(0.14))
+                    )
+                    .foregroundColor(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .glassPressable()
             }
         }
     }
@@ -448,23 +697,25 @@ struct ContentView: View {
                 HStack {
                     Text("可用模型").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.foreground(scheme))
                     Spacer()
-                    Text("\(GatewayEngine.availableModels.count) 个")
+                    Text("\(engine.upstreamModels.count) 个")
                         .font(.system(size: 11))
                         .foregroundColor(Theme.muted(scheme))
                 }
                 Divider().background(Theme.border(scheme))
-                ForEach(GatewayEngine.availableModels, id: \.self) { m in
+                ForEach(engine.upstreamModels, id: \.self) { m in
                     HStack {
                         Text(m)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(Theme.foreground(scheme))
                         Spacer()
-                        Text("本地占位")
+                        Text(engine.upstreamOk ? "上游" : "本地占位")
                             .font(.system(size: 10))
-                            .foregroundColor(Theme.muted(scheme))
+                            .foregroundColor(engine.upstreamOk ? Theme.success : Theme.muted(scheme))
                     }
                 }
-                Text("这一版模型列表是占位；接入上游后会从 WorkBuddy 拉取真实清单。")
+                Text(engine.upstreamOk
+                     ? "列表来自上游 /api/remote/v1/models。"
+                     : "这一版是占位列表；到「上游」页配好凭据并测试连接后会换成真实清单。")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .padding(.top, 2)
@@ -512,7 +763,7 @@ struct ContentView: View {
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
-                            .background(selfTest.isRunning ? Theme.surface(scheme) : Theme.accent)
+                            .background(selfTest.isRunning ? Theme.glassTint(scheme) : Theme.accent)
                             .foregroundColor(selfTest.isRunning ? Theme.muted(scheme) : .white)
                             .clipShape(Capsule())
                     }
@@ -601,7 +852,7 @@ struct ContentView: View {
             PanelCard {
                 Text("关于").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.foreground(scheme))
                 Divider().background(Theme.border(scheme))
-                keyValue("版本", "0.3.1")
+                keyValue("版本", "0.4.0")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
             }
