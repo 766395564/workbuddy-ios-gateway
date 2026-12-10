@@ -13,6 +13,7 @@
 		AA00000000000000000006 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000006 /* Theme.swift */; };
 		AA00000000000000000007 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000007 /* AppSettings.swift */; };
 		AA00000000000000000008 /* KeepAliveAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000008 /* KeepAliveAudio.swift */; };
+		AA00000000000000000009 /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000009 /* SelfTest.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +23,7 @@
 		BB00000000000000000006 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		BB00000000000000000007 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		BB00000000000000000008 /* KeepAliveAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAliveAudio.swift; sourceTree = "<group>"; };
+		BB00000000000000000009 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		BB00000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000005 /* WorkBuddyGateway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -54,6 +56,7 @@
 				BB00000000000000000006 /* Theme.swift */,
 				BB00000000000000000007 /* AppSettings.swift */,
 				BB00000000000000000008 /* KeepAliveAudio.swift */,
+				BB00000000000000000009 /* SelfTest.swift */,
 				BB00000000000000000004 /* Info.plist */,
 			);
 			path = Sources;
@@ -141,6 +144,7 @@
 				AA00000000000000000006 /* Theme.swift in Sources */,
 				AA00000000000000000007 /* AppSettings.swift in Sources */,
 				AA00000000000000000008 /* KeepAliveAudio.swift in Sources */,
+				AA00000000000000000009 /* SelfTest.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
