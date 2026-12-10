@@ -791,6 +791,112 @@ final class GatewayEngine: ObservableObject {
         return out
     }
 
+    /// Tailscale / CGNAT addresses (100.64.0.0/10) found on tunnel interfaces.
+    ///
+    /// `lanAddresses` deliberately only looks at `en*`/`bridge*`, because those
+    /// are what a device on the same Wi-Fi can reach. Tailscale hands out an
+    /// address in 100.64.0.0/10 on a `utun*` interface, which is reachable from
+    /// any device on the same tailnet — a different audience, so it gets its own
+    /// list rather than being mixed into "局域网".
+    var tailscaleAddresses: [String] {
+        var out: [String] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>? = nil
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return out }
+        defer { freeifaddrs(ifaddr) }
+
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let addr = ptr.pointee.ifa_addr else { continue }
+            guard addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let len = socklen_t(addr.pointee.sa_len)
+            guard getnameinfo(addr, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+
+            let ip = String(cString: host)
+            guard ip.hasPrefix("100."), !out.contains(ip) else { continue }
+            out.append(ip)
+        }
+        return out
+    }
+
+    // MARK: - reachability self-check
+
+    /// One row per address this gateway is reachable on, filled by
+    /// `checkReachability()`.
+    ///
+    /// This is the only way to tell "本地网络权限被拒" apart from "只是没弹窗":
+    /// a loopback request always works, so if 127.0.0.1 passes while the LAN
+    /// address times out, the permission was denied. If both pass, the app can
+    /// serve the LAN and the missing prompt was simply a granted permission.
+    @Published var reachability: [[String: String]] = []
+    @Published var reachabilityBusy = false
+
+    func checkReachability() {
+        guard isRunning else {
+            reachability = [["kind": "—", "ip": "—", "ok": "0", "detail": "服务未运行"]]
+            return
+        }
+        guard !reachabilityBusy else { return }
+
+        reachabilityBusy = true
+        reachability = []
+
+        var targets: [(String, String)] = [("回环", "127.0.0.1")]
+        for ip in lanAddresses { targets.append(("局域网", ip)) }
+        for ip in tailscaleAddresses { targets.append(("Tailscale", ip)) }
+
+        let port = appliedPort
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            var rows: [[String: String]] = []
+
+            for (kind, ip) in targets {
+                var row: [String: String] = ["kind": kind, "ip": ip, "ok": "0", "detail": ""]
+                guard let url = URL(string: "http://\(ip):\(port)/healthz") else {
+                    row["detail"] = "地址无效"
+                    rows.append(row)
+                    continue
+                }
+
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 4
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+
+                let gate = DispatchSemaphore(value: 0)
+                var ok = false
+                var detail = ""
+
+                URLSession.shared.dataTask(with: req) { _, response, error in
+                    if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                        ok = true
+                        detail = "HTTP 200"
+                    } else if let error = error {
+                        let ns = error as NSError
+                        // -1009 是离线，-1004 是连不上，两者在权限被拒时都会出现。
+                        detail = ns.code == -1009 ? "离线（权限可能被拒）" : ns.localizedDescription
+                    } else {
+                        detail = "无响应"
+                    }
+                    gate.signal()
+                }.resume()
+
+                // Waiting on a background queue, so this cannot deadlock the UI.
+                gate.wait()
+                row["ok"] = ok ? "1" : "0"
+                row["detail"] = detail
+                rows.append(row)
+            }
+
+            DispatchQueue.main.async {
+                self.reachability = rows
+                self.reachabilityBusy = false
+                let okCount = rows.filter { $0["ok"] == "1" }.count
+                self.appendLog("可达性自检 · \(okCount)/\(rows.count) 通过")
+            }
+        }
+    }
+
     // MARK: - logging
 
     private func appendLog(_ line: String) {
