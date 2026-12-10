@@ -93,6 +93,10 @@ struct ContentView: View {
 
     @ObservedObject var keepAlive: KeepAliveAudio
     @StateObject private var selfTest = SelfTest()
+    /// OAuth device-authorisation login, same flow the desktop panel uses.
+    @StateObject private var login = LoginFlow()
+    @State private var loginSheetOpen = false
+    @State private var showQR = false
 
     @State private var page: PanelPage = .overview
     @State private var drawerOpen = false
@@ -215,6 +219,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $editorOpen) {
             accountEditor
+        }
+        .sheet(isPresented: $loginSheetOpen) {
+            loginSheet
         }
         .alert(item: $pendingDelete) { victim in
             Alert(
@@ -346,7 +353,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.1.0 · 本地 iOS")
+                Text("v1.2.0 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -666,8 +673,17 @@ struct ContentView: View {
                     .foregroundColor(accounts.active == nil ? Theme.muted(scheme) : Theme.success)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Button {
-                    startAdding()
+                Menu {
+                    Button {
+                        startOAuth()
+                    } label: {
+                        Label("浏览器登录（推荐）", systemImage: "safari")
+                    }
+                    Button {
+                        startAdding()
+                    } label: {
+                        Label("手动填写令牌", systemImage: "keyboard")
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "plus.circle.fill")
@@ -926,6 +942,199 @@ struct ContentView: View {
             }
         }
         .background(Theme.background(scheme).ignoresSafeArea())
+    }
+
+    // MARK: 登录（OAuth 设备授权）
+
+    private var loginTint: Color {
+        switch login.phase {
+        case .idle, .requesting: return Theme.accent
+        case .waiting:           return Theme.warning
+        case .success:           return Theme.success
+        case .failed:            return Theme.danger
+        }
+    }
+
+    private var loginSheet: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("关闭") { closeLogin() }
+                    .font(.system(size: 13.5))
+                    .foregroundColor(Theme.muted(scheme))
+                Spacer()
+                Text("登录 WorkBuddy")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme))
+                Spacer()
+                Text("关闭").font(.system(size: 13.5)).opacity(0)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            .background(.ultraThinMaterial)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(loginTint)
+                    .frame(width: 6, height: 6)
+                Text(login.message)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if login.phase == .waiting {
+                    Button {
+                        showQR.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showQR ? "safari" : "qrcode")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(showQR ? "网页登录" : "二维码")
+                                .font(.system(size: 10.5))
+                        }
+                        .foregroundColor(Theme.accent)
+                    }
+                    .glassButton()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(Theme.glassTint(scheme))
+
+            loginContent
+        }
+        .background(Theme.background(scheme).ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    private var loginContent: some View {
+        switch login.phase {
+        case .idle, .requesting:
+            VStack(spacing: 14) {
+                ProgressView()
+                Text(login.phase == .requesting ? "正在获取授权地址…" : "准备中")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.muted(scheme))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .waiting:
+            if let url = login.authURL {
+                if showQR {
+                    qrPanel(url)
+                } else {
+                    SafariView(url: url)
+                }
+            } else {
+                Color.clear
+            }
+
+        case .success:
+            VStack(spacing: 14) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 42, weight: .light))
+                    .foregroundColor(Theme.success)
+                Text("登录成功")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme))
+                if let out = login.outcome {
+                    VStack(spacing: 3) {
+                        if !out.nickname.isEmpty {
+                            Text(out.nickname)
+                                .font(.system(size: 13))
+                                .foregroundColor(Theme.foreground(scheme))
+                        }
+                        Text(out.domain)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(Theme.muted(scheme))
+                    }
+                }
+                Button { saveLogin() } label: {
+                    ActionCapsule(text: "保存到号池", symbol: "tray.and.arrow.down.fill")
+                }
+                .glassButton()
+                .padding(.top, 4)
+                Text("保存后会自动设为当前账号并立即验证连通性")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.faint(scheme))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .failed:
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 38, weight: .light))
+                    .foregroundColor(Theme.warning)
+                Text("登录没有完成")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme))
+                Text(login.message)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 24)
+                Button { startOAuth() } label: {
+                    ActionCapsule(text: "重新登录", symbol: "arrow.clockwise")
+                }
+                .glassButton()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func qrPanel(_ url: URL) -> some View {
+        VStack(spacing: 14) {
+            QRCodeView(text: url.absoluteString)
+                .frame(maxWidth: 250, maxHeight: 250)
+
+            Text("用微信或相机扫这个码，同样能完成登录")
+                .font(.system(size: 11.5))
+                .foregroundColor(Theme.muted(scheme))
+
+            GlassDivider()
+                .padding(.horizontal, 30)
+
+            Text(url.absoluteString)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(Theme.faint(scheme))
+                .lineLimit(3)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background(scheme).ignoresSafeArea())
+    }
+
+    private func startOAuth() {
+        showQR = false
+        login.start(base: upstream.baseURL.isEmpty ? "https://www.workbuddy.cn" : upstream.baseURL)
+        loginSheetOpen = true
+    }
+
+    private func closeLogin() {
+        login.stop()
+        loginSheetOpen = false
+    }
+
+    private func saveLogin() {
+        guard let out = login.outcome else { return }
+        var a = GatewayAccount()
+        a.label = out.nickname.isEmpty ? "WorkBuddy 账号" : out.nickname
+        a.baseURL = "https://" + out.domain
+        a.accessToken = out.accessToken
+        a.deviceToken = ""
+        a.userId = out.uid
+        accounts.add(a)
+        if let last = accounts.accounts.last {
+            accounts.setActive(last.id)
+        }
+        accounts.applyActive(to: upstream)
+        engine.refreshUpstream()
+        login.reset()
+        loginSheetOpen = false
     }
 
     private var canSaveDraft: Bool {
@@ -1512,7 +1721,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.1.0")
+                keyValue("版本", "1.2.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
