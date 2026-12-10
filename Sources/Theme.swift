@@ -29,23 +29,23 @@ enum Theme {
     // MARK: - adaptive base
 
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x08080B) : Color(hex: 0xF2F4F8)
+        s == .dark ? Color(hex: 0x16181F) : Color(hex: 0xF4F6FA)
     }
 
     static func surface(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x1F1F24) : Color.white
+        s == .dark ? Color(hex: 0x232732) : Color.white
     }
 
     static func border(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x2E2E34) : Color(hex: 0xEFEFEF)
+        s == .dark ? Color(hex: 0x343A47) : Color(hex: 0xE6EAF1)
     }
 
     static func foreground(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0xF2F2F4) : Color(hex: 0x111114)
+        s == .dark ? Color(hex: 0xF5F6F9) : Color(hex: 0x111114)
     }
 
     static func muted(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0xA5A5AD) : Color(hex: 0x6F6F78)
+        s == .dark ? Color(hex: 0xADB2BE) : Color(hex: 0x6F6F78)
     }
 
     // MARK: - glass layers
@@ -53,7 +53,7 @@ enum Theme {
     /// Tint wash laid over the material so a card never reads as neutral grey.
     static func glassTint(_ s: ColorScheme) -> Color {
         s == .dark
-            ? Color.white.opacity(0.055)
+            ? Color.white.opacity(0.085)
             : Color.white.opacity(0.72)
     }
 
@@ -82,7 +82,7 @@ enum Theme {
     }
 
     static func glassShadow(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.black.opacity(0.55) : Color.black.opacity(0.09)
+        s == .dark ? Color.black.opacity(0.42) : Color.black.opacity(0.08)
     }
 
     static func glassGlow(_ s: ColorScheme) -> Color {
@@ -131,7 +131,7 @@ struct LiquidBackground: View {
 
                 blob(
                     color: scheme == .dark ? Theme.accent : Theme.violet,
-                    opacity: scheme == .dark ? 0.30 : 0.22,
+                    opacity: scheme == .dark ? 0.38 : 0.24,
                     size: max(w, h) * 0.95,
                     x: w * (0.18 + 0.10 * drift),
                     y: h * (0.10 + 0.05 * drift)
@@ -139,7 +139,7 @@ struct LiquidBackground: View {
 
                 blob(
                     color: scheme == .dark ? Theme.violet : Theme.teal,
-                    opacity: scheme == .dark ? 0.26 : 0.16,
+                    opacity: scheme == .dark ? 0.32 : 0.18,
                     size: max(w, h) * 0.85,
                     x: w * (0.86 - 0.12 * drift),
                     y: h * (0.34 + 0.08 * drift)
@@ -147,7 +147,7 @@ struct LiquidBackground: View {
 
                 blob(
                     color: scheme == .dark ? Theme.teal : Theme.accent,
-                    opacity: scheme == .dark ? 0.18 : 0.12,
+                    opacity: scheme == .dark ? 0.24 : 0.14,
                     size: max(w, h) * 0.70,
                     x: w * (0.42 + 0.16 * drift),
                     y: h * (0.86 - 0.10 * drift)
@@ -157,7 +157,7 @@ struct LiquidBackground: View {
                 LinearGradient(
                     colors: [
                         Theme.background(scheme).opacity(0.0),
-                        Theme.background(scheme).opacity(scheme == .dark ? 0.55 : 0.35)
+                        Theme.background(scheme).opacity(scheme == .dark ? 0.42 : 0.30)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -278,10 +278,28 @@ extension View {
         modifier(GlassSurface(radius: radius, elevated: elevated))
     }
 
-    /// Press feedback for custom buttons: a small scale plus a dim, so taps
-    /// feel like they push the glass rather than just highlighting it.
-    func glassPressable() -> some View {
-        modifier(GlassPressable())
+    /// Press feedback for tappable surfaces.
+    ///
+    /// This used to be a `DragGesture(minimumDistance: 0)` attached to the
+    /// label, which swallowed taps: a zero-distance drag competes with the
+    /// Button's own recogniser and wins on some iOS builds, leaving the
+    /// toolbar buttons visibly dead. A `ButtonStyle` is the correct hook —
+    /// it observes the button's own pressed state instead of racing it.
+    func glassButton() -> some View {
+        buttonStyle(GlassButtonStyle())
+    }
+}
+
+/// Scale + dim while pressed. Apply with `.buttonStyle(GlassButtonStyle())`
+/// (or the `glassButton()` helper) so taps are never intercepted.
+struct GlassButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -327,18 +345,10 @@ private struct GlassSurface: ViewModifier {
 }
 
 private struct GlassPressable: ViewModifier {
-    @State private var pressed = false
-
+    /// Kept only so old call sites fail loudly instead of silently: the
+    /// gesture-based press effect broke tap handling, see `glassButton()`.
     func body(content: Content) -> some View {
         content
-            .scaleEffect(pressed ? 0.97 : 1.0)
-            .opacity(pressed ? 0.85 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: pressed)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !pressed { pressed = true } }
-                    .onEnded { _ in pressed = false }
-            )
     }
 }
 
