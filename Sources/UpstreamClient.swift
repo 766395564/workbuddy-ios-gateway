@@ -492,17 +492,19 @@ final class UpstreamClient {
 
     /// Single-call conversation against WorkBuddy's OpenAI-compatible endpoint.
     ///
-    /// This replaces the previous two-step Trae flow (create session → subscribe
-    /// SSE). The two product lines do not share an API surface:
+    /// **Streaming is mandatory.** `stream: false` is rejected outright:
     ///
-    /// | | Trae (`work.trae.cn`) | WorkBuddy (`www.workbuddy.cn`) |
-    /// |---|---|---|
-    /// | 对话 | `POST /api/remote/v1/chat_sessions` + SSE | `POST /v2/chat/completions` |
-    /// | X-Agent-Type | `solo_work_remote` | `main` |
-    /// | X-Agent-Intent | `chat` | `craft` |
+    ///     400 / code 11101  "Non-stream chat request is currently not supported"
     ///
-    /// A WorkBuddy account has no `chat_sessions` endpoint (measured: 404), so
-    /// the old implementation could never have worked for this account type.
+    /// Verified against two live accounts — 11-12 SSE events for a short turn,
+    /// deltas concatenated into the final text.
+    ///
+    /// This replaces the old two-step Trae flow (create session then subscribe).
+    /// The product lines do not share an API: a WorkBuddy account has no
+    /// `/api/remote/v1/chat_sessions` (measured 404).
+    ///
+    /// The stream is consumed whole instead of incrementally because the local
+    /// HTTP layer answers in one shot anyway; live deltas would buy nothing.
     func chat(userText: String,
               clientModel: String,
               history: [[String: Any]],
@@ -519,15 +521,13 @@ final class UpstreamClient {
         var messages = history
         messages.append(["role": "user", "content": userText])
 
-        // Official CLI body fields, from `internal/upstream/official_body.go`.
-        // Without them the endpoint answers 400 with an *empty* body, which is
-        // impossible to diagnose from the client.
-        let harness = "{\"schemaVersion\":1,\"harnessVersion\":\"\(IdentityProfile.cliVersion)\","
-            + "\"stepIndex\":0,\"agent\":{\"depth\":0}}"
+        // Official CLI body fields, from internal/upstream/official_body.go.
+        let harness = "{\"schemaVersion\":1,\"harnessVersion\":\"" + IdentityProfile.cliVersion
+            + "\",\"stepIndex\":0,\"agent\":{\"depth\":0}}"
         let payload: [String: Any] = [
             "model": model,
             "messages": messages,
-            "stream": false,
+            "stream": true,
             "cache_retention": "long",
             "extra_vars": [
                 "harnessMetadata": harness,
@@ -537,15 +537,14 @@ final class UpstreamClient {
 
         var req = URLRequest(url: base.appendingPathComponent("v2/chat/completions"))
         req.httpMethod = "POST"
-        req.timeoutInterval = 180
-        let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
-        req.httpBody = bodyData
-        for (k, v) in headers(accept: "application/json",
+        req.timeoutInterval = 240
+        req.httpBody = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        for (k, v) in headers(accept: "text/event-stream",
                               extraHeaders: ["X-Conversation-ID": UUID().uuidString]) {
             req.setValue(v, forHTTPHeaderField: k)
         }
 
-        log("上游对话 · model=\(model) · \(userText.count) 字")
+        log("上游对话(流式) · model=\(model) · \(userText.count) 字")
 
         URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             guard let self = self else { return }
@@ -555,32 +554,57 @@ final class UpstreamClient {
 
             if let error = error {
                 result.errorMessage = "网络错误：\(error.localizedDescription)"
-                completion(result)
-                return
+                completion(result); return
             }
             guard let data = data else {
-                result.errorMessage = "空响应"
-                completion(result)
-                return
+                result.errorMessage = "空响应"; completion(result); return
             }
             let bodyText = String(data: data, encoding: .utf8) ?? ""
+
             guard status == 200 else {
-                result.errorMessage = "HTTP \(status)：\(UpstreamClient.clip(bodyText, 300))"
+                // Surface the business code when present: 11101 (non-stream),
+                // 6004 (rate limited) and 11-128 are the ones seen in practice.
+                var detail = UpstreamClient.clip(bodyText, 300)
+                if let obj = UpstreamClient.jsonObject(bodyText),
+                   let code = (obj["code"] as? NSNumber)?.intValue {
+                    let msg = obj["msg"] as? String ?? ""
+                    detail = "code=\(code) \(msg)"
+                }
+                result.errorMessage = "HTTP \(status)：\(detail)"
                 self.log(result.errorMessage)
-                completion(result)
-                return
+                completion(result); return
             }
 
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let choices = obj["choices"] as? [[String: Any]]
-                let msg = choices?.first?["message"] as? [String: Any]
-                result.text = msg?["content"] as? String ?? ""
-                result.usage = obj["usage"] as? [String: Any]
-                if let cid = obj["id"] as? String { result.sessionId = cid }
+            var text = ""
+            var usage: [String: Any]?
+            var events = 0
+
+            for rawLine in bodyText.components(separatedBy: "\n") {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                guard line.hasPrefix("data:") else { continue }
+                let payloadText = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payloadText.isEmpty || payloadText == "[DONE]" { continue }
+                events += 1
+                guard let d = payloadText.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
+                if let u = obj["usage"] as? [String: Any] { usage = u }
+                if let choices = obj["choices"] as? [[String: Any]] {
+                    for ch in choices {
+                        if let delta = ch["delta"] as? [String: Any],
+                           let piece = delta["content"] as? String {
+                            text += piece
+                        }
+                    }
+                }
             }
-            if result.text.isEmpty {
-                result.errorMessage = "响应里没有文本：\(UpstreamClient.clip(bodyText, 300))"
+
+            result.text = text
+            result.usage = usage
+            if text.isEmpty {
+                result.errorMessage = "流里没有文本（\(events) 个事件）：\(UpstreamClient.clip(bodyText, 240))"
                 self.log(result.errorMessage)
+            } else {
+                self.log("上游对话完成 · \(events) 事件 · \(text.count) 字")
             }
             completion(result)
         }.resume()
