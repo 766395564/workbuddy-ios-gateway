@@ -94,3 +94,19 @@ struct SafariView: UIViewControllerRepresentable {
         }
     }
 }
+
+
+/// System share sheet. Used to hand a log file to Files / WeChat / Mail.
+///
+/// `ShareLink` is iOS 16+, and this app targets 15, so the UIKit controller is
+/// wrapped directly. Sharing a file URL rather than a string keeps the filename
+/// and lets the receiver save it as .log instead of a text blob.
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
