@@ -52,6 +52,10 @@ final class UpstreamClient {
     private let config: UpstreamConfig
     private let log: (String) -> Void
 
+    /// Outbound identity shape. Assigned by `GatewayEngine`; nil keeps the
+    /// built-in default set.
+    var identity: IdentityProfile?
+
     /// Hard cap on how much raw body we keep for diagnostics. A runaway stream
     /// should not be able to grow the log verbatim.
     private let rawEventLimit = 40
@@ -108,6 +112,15 @@ final class UpstreamClient {
         ]
 
         if !config.userId.isEmpty { h["X-User-Id"] = config.userId }
+
+        // Identity profile wins over the base set: it is the layer that knows
+        // what the official client actually sends.
+        if let identity = identity {
+            for (k, v) in identity.headerBlock() {
+                h[k] = v
+            }
+        }
+
         // Conversation ids are filled per-request by the caller.
         for (k, v) in extraHeaders where !v.isEmpty { h[k] = v }
         return h
