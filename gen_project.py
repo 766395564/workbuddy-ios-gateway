@@ -21,6 +21,7 @@ SWIFT_FILES = [
     ("UpstreamClient.swift",      "BB00000000000000000011", "AA00000000000000000011"),
     ("AccountStore.swift",        "BB00000000000000000013", "AA00000000000000000013"),
     ("ExtraPages.swift",          "BB00000000000000000014", "AA00000000000000000014"),
+    ("PromptInject.swift",        "BB00000000000000000015", "AA00000000000000000015"),
 ]
 FILE_INFO   = "BB00000000000000000004"
 FILE_APPEXE = "BB00000000000000000005"
@@ -257,7 +258,7 @@ pbx = f"""// !$*UTF8*$!
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.7.0;
+				MARKETING_VERSION = 0.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -280,7 +281,7 @@ pbx = f"""// !$*UTF8*$!
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.7.0;
+				MARKETING_VERSION = 0.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
