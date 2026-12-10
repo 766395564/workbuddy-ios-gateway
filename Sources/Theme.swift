@@ -34,7 +34,7 @@ enum Theme {
     // MARK: - adaptive base
 
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x10131A) : Color(hex: 0xEDF1F8)
+        s == .dark ? Color(hex: 0x10131A) : Color(hex: 0xE9EEF7)
     }
 
     /// Opaque fallback surface. Cards use the material stack, this is for areas
@@ -44,39 +44,45 @@ enum Theme {
     }
 
     static func border(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x2C3342) : Color(hex: 0xDCE3EF)
+        s == .dark ? Color(hex: 0x2C3342) : Color(hex: 0xD3DBE8)
     }
 
     static func foreground(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0xF2F4F9) : Color(hex: 0x10131A)
+        s == .dark ? Color(hex: 0xF2F4F9) : Color(hex: 0x0D1016)
     }
 
-    /// Secondary text. Kept dark enough to hold contrast on a tinted card —
-    /// the previous value washed out to near-invisible in light mode.
+    /// Secondary text. Was `#6F6F78` then `#5C6470`, both too light once the
+    /// card itself reads near-white at 10–11 pt — this is the value that
+    /// actually holds up in a screenshot on a phone.
     static func muted(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x9BA3B4) : Color(hex: 0x5C6470)
+        s == .dark ? Color(hex: 0x9BA3B4) : Color(hex: 0x49505C)
     }
 
     /// Tertiary text for hints that sit *on* the background, not on a card.
     static func faint(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x6E7789) : Color(hex: 0x8A929F)
+        s == .dark ? Color(hex: 0x6E7789) : Color(hex: 0x6B7382)
     }
 
     // MARK: - glass layers
 
-    /// Tint wash laid over the material so a card never reads as neutral grey.
+    /// Tint wash over the material.
+    ///
+    /// Light mode used to be 0.78 white on top of `.ultraThinMaterial`, which
+    /// stacks two near-opaque whites and kills the whole effect: no backdrop
+    /// shows through, so the card is a white rectangle. 0.36 lets the aurora
+    /// bleed up and keeps the surface reading as glass.
     static func glassTint(_ s: ColorScheme) -> Color {
         s == .dark
-            ? Color.white.opacity(0.072)
-            : Color.white.opacity(0.78)
+            ? Color.white.opacity(0.055)
+            : Color.white.opacity(0.36)
     }
 
     /// Rim highlight: bright at the top, dark at the bottom — the edge.
     static func glassRim(_ s: ColorScheme) -> LinearGradient {
         LinearGradient(
             colors: s == .dark
-                ? [Color.white.opacity(0.34), Color.white.opacity(0.06), Color.black.opacity(0.22)]
-                : [Color.white.opacity(0.98), Color.white.opacity(0.40), Color.black.opacity(0.06)],
+                ? [Color.white.opacity(0.36), Color.white.opacity(0.06), Color.black.opacity(0.24)]
+                : [Color.white.opacity(0.96), Color.white.opacity(0.30), Color.black.opacity(0.10)],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -86,7 +92,7 @@ enum Theme {
     static func glassSheen(_ s: ColorScheme) -> LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(s == .dark ? 0.20 : 0.58),
+                Color.white.opacity(s == .dark ? 0.18 : 0.42),
                 Color.white.opacity(0.02),
                 Color.white.opacity(0.0)
             ],
@@ -96,13 +102,13 @@ enum Theme {
     }
 
     static func glassShadow(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.black.opacity(0.50) : Color(hex: 0x1B2A4A).opacity(0.10)
+        s == .dark ? Color.black.opacity(0.52) : Color(hex: 0x16233F).opacity(0.16)
     }
 
     /// Coloured ambient glow under a card. This is what stops light mode from
     /// looking like flat paper.
     static func glassGlow(_ s: ColorScheme) -> Color {
-        (s == .dark ? accent : violet).opacity(s == .dark ? 0.22 : 0.13)
+        (s == .dark ? accent : violet).opacity(s == .dark ? 0.24 : 0.18)
     }
 
     static let cardRadius: CGFloat = 22
@@ -478,13 +484,21 @@ private struct GlassSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Material and tint MUST share one ZStack.
+            //
+            // The previous build wrote `.background(material).background(tint)`,
+            // which stacks the tint *behind* the material — the tint was drawn
+            // and then completely covered, so every card rendered as flat white
+            // frosted glass. Inside a ZStack the material blurs the backdrop and
+            // the tint sits on top of it, which is what produces the colour.
             .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Theme.glassTint(scheme))
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .opacity(scheme == .dark ? 1.0 : 0.84)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                }
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -496,18 +510,38 @@ private struct GlassSurface: ViewModifier {
                     .blendMode(.plusLighter)
                     .allowsHitTesting(false)
             )
+            // Specular edge: a 1 px gradient line along the top, the detail that
+            // reads as a physical bevel rather than a flat rounded rectangle.
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.0),
+                                Color.white.opacity(scheme == .dark ? 0.30 : 0.95),
+                                Color.white.opacity(0.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 1)
+                    .padding(.horizontal, radius * 0.72)
+                    .offset(y: 0.5)
+                    .allowsHitTesting(false)
+            }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .shadow(
                 color: elevated ? Theme.glassShadow(scheme) : Color.clear,
-                radius: elevated ? 20 : 0,
+                radius: elevated ? 18 : 0,
                 x: 0,
-                y: elevated ? 10 : 0
+                y: elevated ? 9 : 0
             )
             .shadow(
                 color: elevated ? Theme.glassGlow(scheme) : Color.clear,
-                radius: elevated ? 26 : 0,
+                radius: elevated ? 28 : 0,
                 x: 0,
-                y: elevated ? 6 : 0
+                y: elevated ? 10 : 0
             )
     }
 }
