@@ -886,7 +886,7 @@ struct ContentView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Theme.foreground(scheme))
                         fieldRow("备注名", text: $draft.label, placeholder: "例如：主号 / 备用")
-                        fieldRow("上游地址", text: $draft.baseURL, mono: true, placeholder: "https://work.trae.cn")
+                        fieldRow("上游地址", text: $draft.baseURL, mono: true, placeholder: "https://www.workbuddy.cn")
                     }
 
                     PanelCard {
@@ -1142,7 +1142,7 @@ struct ContentView: View {
     }
 
     private func startAdding() {
-        draft = GatewayAccount(baseURL: upstream.baseURL.isEmpty ? "https://work.trae.cn" : upstream.baseURL)
+        draft = GatewayAccount(baseURL: upstream.baseURL.isEmpty ? "https://www.workbuddy.cn" : upstream.baseURL)
         editingID = nil
         showSecretHint = false
         editorOpen = true
@@ -1266,7 +1266,7 @@ struct ContentView: View {
 
                 Divider().opacity(0.3)
 
-                fieldRow("上游地址", text: $upstream.baseURL, mono: true, placeholder: "https://work.trae.cn")
+                fieldRow("上游地址", text: $upstream.baseURL, mono: true, placeholder: "https://www.workbuddy.cn")
                 secureRow("accessToken", text: $upstream.accessToken)
                 secureRow("deviceToken", text: $upstream.deviceToken)
 
