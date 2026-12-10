@@ -13,13 +13,30 @@ final class GatewayEngine: ObservableObject {
     @Published var startedAt: Date? = nil
     @Published var lastRequestAt: Date? = nil
 
+    // MARK: upstream mirror
+
+    /// Last human-readable result of a probe / model fetch, shown in the UI.
+    @Published var upstreamStatus: String = "尚未连接"
+    @Published var upstreamOk: Bool = false
+    /// Upstream model ids, or the local placeholders before the first fetch.
+    @Published var upstreamModels: [String] = []
+    /// Raw event snippets from the most recent conversation, for diagnostics.
+    @Published var lastRawEvents: [String] = []
+
     @Published var port: UInt16
     private let logLimit: Int
+    private let upstreamConfig: UpstreamConfig
+    private var upstream: UpstreamClient?
     private var server: HTTPServer?
 
-    init(port: UInt16, logLimit: Int) {
+    init(port: UInt16, logLimit: Int, upstreamConfig: UpstreamConfig = UpstreamConfig()) {
         self.port = port
         self.logLimit = logLimit
+        self.upstreamConfig = upstreamConfig
+        self.upstreamModels = GatewayEngine.availableModels
+        self.upstream = UpstreamClient(config: upstreamConfig) { [weak self] line in
+            DispatchQueue.main.async { self?.appendLog(line) }
+        }
     }
 
     // MARK: - lifecycle
@@ -56,7 +73,92 @@ final class GatewayEngine: ObservableObject {
         }
 
         server = s
+        s.chatHandler = { [weak self] model, messages, reply in
+            self?.runChat(model: model, messages: messages, reply: reply)
+        }
+        s.modelProvider = { [weak self] in
+            self?.openAIModelList() ?? GatewayEngine.modelList
+        }
+        s.upstreamConfigured = upstreamConfig.isConfigured
         s.start()
+    }
+
+    // MARK: - upstream wiring
+
+    /// Runs one conversation against the upstream and hands an OpenAI-shaped
+    /// body back to the HTTP layer.
+    private func runChat(model: String,
+                         messages: [[String: Any]],
+                         reply: @escaping ([String: Any]) -> Void) {
+        guard let client = upstream else {
+            reply(GatewayEngine.errorBody("上游客户端未初始化"))
+            return
+        }
+
+        var userText = ""
+        for m in messages.reversed() {
+            guard let role = m["role"] as? String, role == "user" else { continue }
+            if let c = m["content"] as? String { userText = c; break }
+            if let parts = m["content"] as? [[String: Any]],
+               let first = parts.first(where: { $0["type"] as? String == "text" }),
+               let t = first["text"] as? String { userText = t; break }
+        }
+        guard !userText.isEmpty else {
+            reply(GatewayEngine.errorBody("请求里没有 user 消息"))
+            return
+        }
+
+        client.chat(userText: userText, clientModel: model, history: messages) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if self.upstreamConfig.keepRawEvents {
+                    self.lastRawEvents = Array(result.rawEvents.suffix(20))
+                }
+                if !result.errorMessage.isEmpty {
+                    self.upstreamOk = false
+                    self.upstreamStatus = result.errorMessage
+                    self.appendLog("上游失败：\(result.errorMessage)")
+                    reply(GatewayEngine.errorBody(result.errorMessage))
+                    return
+                }
+                self.upstreamOk = true
+                self.upstreamStatus = "对话正常 · \(result.text.count) 字"
+                reply(GatewayEngine.chatBody(model: model, text: result.text, usage: result.usage))
+            }
+        }
+    }
+
+    /// Probes credentials and refreshes the model list. Safe to call anytime;
+    /// both failures are surfaced as strings rather than thrown away.
+    func refreshUpstream() {
+        guard let client = upstream else { return }
+        upstreamStatus = "连接中…"
+        client.probe { [weak self] probe in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.upstreamOk = probe.ok
+                self.upstreamStatus = probe.summary
+                self.appendLog("上游探测 · \(probe.httpStatus) · \(probe.summary)")
+            }
+            client.fetchModels { [weak self] models in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if !models.models.isEmpty {
+                        self.upstreamModels = models.models.map { $0.id }
+                        self.appendLog("上游模型 \(models.models.count) 个")
+                    } else if !models.errorMessage.isEmpty {
+                        self.appendLog("模型列表不可用：\(models.errorMessage)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func openAIModelList() -> [[String: Any]] {
+        let ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
+        return ids.map { id in
+            ["id": id, "object": "model", "owned_by": "workbuddy", "created": 1700000000]
+        }
     }
 
     func stop() {
@@ -140,6 +242,14 @@ final class HTTPServer {
     var onLog: ((String) -> Void)?
     var onStateChange: ((Bool, String) -> Void)?
     var onRequest: (() -> Void)?
+
+    /// Async conversation hook, installed by `GatewayEngine`.
+    /// Arguments: requested model, full `messages` array, reply builder.
+    var chatHandler: ((String, [[String: Any]], @escaping ([String: Any]) -> Void) -> Void)?
+    /// Supplies the advertised model list, so it can reflect upstream truth.
+    var modelProvider: (() -> [[String: Any]])?
+    /// Mirrors whether credentials are present, for `/healthz`.
+    var upstreamConfigured: Bool = false
 
     private let port: UInt16
     private var listener: NWListener?
@@ -307,15 +417,16 @@ final class HTTPServer {
             respondJSON(conn, status: 200, object: [
                 "status": "ok",
                 "app": "WorkBuddyGateway",
-                "version": "0.2.0",
+                "version": "0.4.0",
                 "mode": "local-ios",
+                "upstream": upstreamConfigured,
                 "uptime_seconds": uptimeSeconds()
             ])
 
         case ("GET", "/v1/models"), ("GET", "/models"):
             respondJSON(conn, status: 200, object: [
                 "object": "list",
-                "data": Self.modelList
+                "data": modelProvider?() ?? Self.modelList
             ])
 
         case ("POST", "/v1/chat/completions"), ("POST", "/chat/completions"):
@@ -334,41 +445,64 @@ final class HTTPServer {
     }
 
     private func handleChat(body: Data, conn: NWConnection) {
-        var userText = ""
+        var messages: [[String: Any]] = []
         var model = "hy4flash-free"
         if let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
             if let m = obj["model"] as? String { model = m }
-            if let msgs = obj["messages"] as? [[String: Any]] {
-                for m in msgs.reversed() {
-                    if let role = m["role"] as? String, role == "user" {
-                        if let c = m["content"] as? String { userText = c; break }
-                        if let parts = m["content"] as? [[String: Any]],
-                           let first = parts.first(where: { $0["type"] as? String == "text" }),
-                           let t = first["text"] as? String { userText = t; break }
-                    }
-                }
-            }
+            if let msgs = obj["messages"] as? [[String: Any]] { messages = msgs }
         }
 
-        let reply = userText.isEmpty
-            ? "[本地网关 v0.2.0] 服务正常，但没读到用户消息。上游转发将在下一版接入。"
-            : "[本地网关 v0.2.0] 收到：\(userText)。上游转发将在下一版接入。"
+        guard let handler = chatHandler else {
+            respondJSON(conn, status: 503, object: GatewayEngine.errorBody("上游未接入"))
+            return
+        }
 
-        respondJSON(conn, status: 200, object: [
-            "id": "chatcmpl-local-\(Int(Date().timeIntervalSince1970))",
+        // The reply lands well after this function returns. The connection is
+        // left open (nothing cancels it until respondRaw sends), so a slow
+        // upstream turn still reaches the caller.
+        handler(model, messages) { [weak self] payload in
+            guard let self = self else { return }
+            let isError = payload["error"] != nil
+            self.respondJSON(conn, status: isError ? 502 : 200, object: payload)
+        }
+    }
+
+    // MARK: responses
+
+    // MARK: - OpenAI response shaping
+
+    static func chatBody(model: String, text: String, usage: [String: Any]?) -> [String: Any] {
+        var u: [String: Any] = ["prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0]
+        if let usage = usage {
+            for (k, v) in usage where u[k] == nil { u[k] = v }
+            // Upstream uses camelCase in places; mirror the common aliases.
+            if let p = usage["prompt_tokens"] ?? usage["promptTokens"] { u["prompt_tokens"] = p }
+            if let c = usage["completion_tokens"] ?? usage["completionTokens"] { u["completion_tokens"] = c }
+            if let t = usage["total_tokens"] ?? usage["totalTokens"] { u["total_tokens"] = t }
+        }
+        return [
+            "id": "chatcmpl-\(Int(Date().timeIntervalSince1970))-\(Int.random(in: 100...999))",
             "object": "chat.completion",
             "created": Int(Date().timeIntervalSince1970),
             "model": model,
             "choices": [[
                 "index": 0,
-                "message": ["role": "assistant", "content": reply],
+                "message": ["role": "assistant", "content": text],
                 "finish_reason": "stop"
             ]],
-            "usage": ["prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0]
-        ])
+            "usage": u
+        ]
     }
 
-    // MARK: responses
+    static func errorBody(_ message: String) -> [String: Any] {
+        [
+            "error": [
+                "message": message,
+                "type": "upstream_error",
+                "code": "upstream_unavailable"
+            ]
+        ]
+    }
 
     private static let modelList: [[String: Any]] = [
         ["id": "hy4flash-free",       "object": "model", "owned_by": "workbuddy", "created": 1700000000],
@@ -405,6 +539,8 @@ final class HTTPServer {
         case 400: reason = "Bad Request"
         case 404: reason = "Not Found"
         case 413: reason = "Payload Too Large"
+        case 502: reason = "Bad Gateway"
+        case 503: reason = "Service Unavailable"
         case 500: reason = "Internal Server Error"
         default:  reason = "OK"
         }
