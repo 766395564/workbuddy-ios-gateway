@@ -406,8 +406,12 @@ struct ContentView: View {
                                 Capsule().fill(engine.isRunning ? Theme.glassTint(scheme) : Theme.accent)
                             )
                             .overlay(
+                                // Both branches must be the same type: `Theme.glassRim`
+                                // returns a LinearGradient, and mixing that with
+                                // Color.clear in a ternary needs AnyShapeStyle, which
+                                // is iOS 16+. A flat border colour keeps iOS 15 happy.
                                 Capsule().strokeBorder(
-                                    engine.isRunning ? Theme.glassRim(scheme) : Color.clear,
+                                    engine.isRunning ? Theme.border(scheme) : Color.clear,
                                     lineWidth: 1
                                 )
                             )
