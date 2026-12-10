@@ -471,6 +471,55 @@ final class GatewayEngine: ObservableObject {
         appendLog("本地用量统计已清零")
     }
 
+    // MARK: - manual check-in
+
+    @Published var checkinMessage: String = ""
+    @Published var checkinBusy: Bool = false
+
+    /// One tap, one attempt. Deliberately not wired to any timer: daily check-in
+    /// automation is what gets an account flagged, and the desktop panel's
+    /// scheduler is not something to copy into a phone app.
+    func performCheckin() {
+        guard let client = upstream else {
+            checkinMessage = "上游未初始化"
+            return
+        }
+        guard upstreamConfig.isConfigured else {
+            checkinMessage = "未配置凭据"
+            return
+        }
+        guard !checkinBusy else { return }
+
+        checkinBusy = true
+        checkinMessage = "签到中…"
+
+        let uid = accountUID.isEmpty ? upstreamConfig.userId : accountUID
+        let deviceID = accountDeviceID
+
+        client.checkin(uid: uid, deviceID: deviceID) { [weak self] out in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.checkinBusy = false
+                self.checkinMessage = out.message
+                if out.ok {
+                    let total = out.credits + out.extraCredits
+                    if total > 0 {
+                        self.points = Int(total)
+                    }
+                    self.streakDays = max(self.streakDays, 1)
+                }
+                self.appendLog("签到 · \(out.phase) · \(out.message)")
+                // Points moved (or the day was already claimed) — pull fresh
+                // numbers so the screen matches the server.
+                self.refreshAccountPanels(force: true)
+            }
+        }
+    }
+
+    /// Optional explicit 16-digit device id, set per account. Empty means the
+    /// client derives a stable one from the user id.
+    @Published var accountDeviceID: String = ""
+
     // MARK: - client-facing key
 
     /// Key clients present to this gateway. Mirrors `AppSettings.gatewayKey`;
