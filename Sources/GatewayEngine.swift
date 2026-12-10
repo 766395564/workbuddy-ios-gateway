@@ -41,6 +41,13 @@ final class GatewayEngine: ObservableObject {
     /// text we ourselves inject is also scrubbed.
     var sanitizer: RequestSanitizer?
 
+    /// Outbound identity shape (UA, X-Product, X-Stainless block). Pushed into
+    /// the client so a change on the 伪装 screen takes effect on the next
+    /// request rather than at next launch.
+    var identityProfile: IdentityProfile? {
+        didSet { upstream?.identity = identityProfile }
+    }
+
     init(port: UInt16, logLimit: Int, upstreamConfig: UpstreamConfig = UpstreamConfig()) {
         self.port = port
         self.appliedPort = port
