@@ -104,6 +104,8 @@ final class GatewayEngine: ObservableObject {
             return self.openAIModelList()
         }
         s.upstreamConfigured = upstreamConfig.isConfigured
+        s.requireKey = requireKey
+        s.expectedKey = gatewayKey
         s.start()
     }
 
@@ -207,6 +209,318 @@ final class GatewayEngine: ObservableObject {
             }
         }
     }
+
+    // MARK: - account panels (points / tasks / streak)
+
+    /// Everything the 积分 / 任务中心 screens read. All of it comes from
+    /// read-only GETs against the user's own account, so a failure here never
+    /// affects whether the local gateway serves traffic.
+    @Published var accountName: String = ""
+    @Published var accountUID: String = ""
+    @Published var points: Int = 0
+    @Published var pointsTotal: Int = 0
+    @Published var streakDays: Int = 0
+    @Published var taskRows: [[String: String]] = []
+    @Published var growthRows: [[String: String]] = []
+    @Published var extrasState: String = "未加载"
+    @Published var extrasUpdatedAt: Date? = nil
+
+    /// Pulls userinfo + growth + streak + tasks in one pass.
+    ///
+    /// Runs on a background queue and blocks there between calls, then publishes
+    /// everything in a single main-thread hop. Blocking the main thread with a
+    /// semaphore while the completion hops *back* to main is a guaranteed
+    /// deadlock — that pattern was written and removed once already.
+    ///
+    /// Sequential rather than parallel on purpose: four concurrent TLS
+    /// connections to one host is the fastest way to trip a rate limiter, and
+    /// this screen is opened by a human tapping a tab, not by a scheduler.
+    func refreshAccountPanels(force: Bool = false) {
+        // Tab switches fire onAppear every time; without a cooldown, flipping
+        // between 积分 and 任务 would hammer the upstream with four GETs per tap.
+        if !force, let last = extrasUpdatedAt,
+           Date().timeIntervalSince(last) < 60 {
+            return
+        }
+        guard let client = upstream else {
+            extrasState = "上游未初始化"
+            return
+        }
+        guard upstreamConfig.isConfigured else {
+            extrasState = "未配置凭据"
+            return
+        }
+
+        extrasState = "加载中…"
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+
+            var failures: [String] = []
+            var name = ""
+            var uid = ""
+            var pts = -1
+            var total = -1
+            var streak = -1
+            var tasks: [[String: String]] = []
+            var growth: [[String: String]] = []
+
+            let gate = DispatchSemaphore(value: 0)
+
+            client.fetchUserInfo { r in
+                if r.ok, let d = GatewayEngine.innerObject(r.rawBody) {
+                    name = GatewayEngine.str(d["user_name"])
+                        ?? GatewayEngine.str(d["nickname"])
+                        ?? GatewayEngine.str(d["name"])
+                        ?? ""
+                    uid = GatewayEngine.str(d["user_id"])
+                        ?? GatewayEngine.str(d["uid"])
+                        ?? ""
+                    if let p = GatewayEngine.int(d["points"]) ?? GatewayEngine.int(d["credit"]) {
+                        pts = p
+                    }
+                } else {
+                    failures.append("用户信息 \(r.summary)")
+                }
+                gate.signal()
+            }
+            gate.wait()
+
+            client.fetchGrowth { r in
+                if r.ok, let root = GatewayEngine.jsonObject(r.rawBody) {
+                    let d = GatewayEngine.innerOf(root)
+                    if let p = GatewayEngine.int(d["points"]) ?? GatewayEngine.int(d["balance"]) {
+                        pts = p
+                    }
+                    if let t = GatewayEngine.int(d["total"]) ?? GatewayEngine.int(d["total_points"]) {
+                        total = t
+                    }
+                    growth = GatewayEngine.rows(from: d["breakdown"] ?? d["items"] ?? d["rules"])
+                        ?? GatewayEngine.rows(from: root["data"])
+                        ?? []
+                } else {
+                    failures.append("积分 \(r.summary)")
+                }
+                gate.signal()
+            }
+            gate.wait()
+
+            client.fetchStreak { r in
+                if r.ok, let d = GatewayEngine.innerObject(r.rawBody) {
+                    if let s = GatewayEngine.int(d["streak"])
+                        ?? GatewayEngine.int(d["days"])
+                        ?? GatewayEngine.int(d["streak_days"]) {
+                        streak = s
+                    }
+                } else {
+                    failures.append("连续签到 \(r.summary)")
+                }
+                gate.signal()
+            }
+            gate.wait()
+
+            client.fetchTasks { r in
+                if r.ok, let root = GatewayEngine.jsonObject(r.rawBody) {
+                    let d = GatewayEngine.innerOf(root)
+                    tasks = GatewayEngine.rows(from: d["tasks"] ?? d["list"] ?? root["data"]) ?? []
+                } else {
+                    failures.append("任务 \(r.summary)")
+                }
+                gate.signal()
+            }
+            gate.wait()
+
+            DispatchQueue.main.async {
+                if !name.isEmpty { self.accountName = name }
+                if !uid.isEmpty { self.accountUID = uid }
+                if pts >= 0 { self.points = pts }
+                if total >= 0 { self.pointsTotal = total }
+                if streak >= 0 { self.streakDays = streak }
+                if !tasks.isEmpty { self.taskRows = tasks }
+                if !growth.isEmpty { self.growthRows = growth }
+                self.extrasUpdatedAt = Date()
+
+                if failures.isEmpty {
+                    self.extrasState = "已同步"
+                } else if failures.count == 4 {
+                    self.extrasState = failures[0]
+                } else {
+                    self.extrasState = "部分可用 · " + failures.joined(separator: "；")
+                }
+                self.appendLog("账号面板刷新 · \(self.extrasState)")
+            }
+        }
+    }
+
+    // MARK: - json helpers
+
+    static func jsonObject(_ raw: String) -> [String: Any]? {
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// The upstream wraps everything in `{data: …}` on some endpoints and not
+    /// on others, so callers need "unwrap if present" without caring which.
+    static func innerObject(_ raw: String) -> [String: Any]? {
+        guard let root = jsonObject(raw) else { return nil }
+        return innerOf(root)
+    }
+
+    static func innerOf(_ root: [String: Any]) -> [String: Any] {
+        if let d = root["data"] as? [String: Any] { return d }
+        return root
+    }
+
+    static func int(_ v: Any?) -> Int? {
+        if let i = v as? Int { return i }
+        if let d = v as? Double { return Int(d) }
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s) { return i }
+        return nil
+    }
+
+    static func str(_ v: Any?) -> String? {
+        if let s = v as? String, !s.isEmpty { return s }
+        if let i = v as? Int { return String(i) }
+        return nil
+    }
+
+    /// Flattens an array of objects into label/value pairs the UI can render
+    /// without knowing the upstream's field names.
+    static func rows(from value: Any?) -> [[String: String]]? {
+        guard let arr = value as? [[String: Any]], !arr.isEmpty else { return nil }
+        return arr.map { item in
+            var row: [String: String] = [:]
+            row["title"] = str(item["title"]) ?? str(item["name"]) ?? str(item["task_name"])
+                ?? str(item["rule_name"]) ?? str(item["desc"]) ?? "未命名"
+            row["value"] = str(item["value"]) ?? str(item["points"]) ?? str(item["amount"])
+                ?? str(item["reward"]) ?? ""
+            row["detail"] = str(item["detail"]) ?? str(item["description"])
+                ?? str(item["rule"]) ?? str(item["condition"]) ?? ""
+            row["status"] = str(item["status"]) ?? str(item["state"]) ?? ""
+            return row
+        }
+    }
+
+    // MARK: - local usage statistics
+
+    /// Rolling counters for the 用量 screen. Local only: these are the requests
+    /// this phone actually served, not the upstream account's billing numbers.
+    struct UsageStats {
+        var requests = 0
+        var successes = 0
+        var failures = 0
+        var byModel: [String: Int] = [:]
+        var totalLatency: Double = 0
+        var lastLatency: Double = 0
+        var promptTokens = 0
+        var completionTokens = 0
+        var charCount = 0
+
+        var avgLatency: Double {
+            requests > 0 ? totalLatency / Double(requests) : 0
+        }
+
+        var successRate: Double {
+            requests > 0 ? Double(successes) / Double(requests) : 0
+        }
+
+        mutating func record(model: String, ok: Bool, latency: Double, chars: Int,
+                             promptTokens: Int, completionTokens: Int) {
+            requests += 1
+            if ok { successes += 1 } else { failures += 1 }
+            byModel[model, default: 0] += 1
+            totalLatency += latency
+            lastLatency = latency
+            charCount += chars
+            self.promptTokens += promptTokens
+            self.completionTokens += completionTokens
+        }
+
+        mutating func reset() { self = UsageStats() }
+    }
+
+    @Published var usage = UsageStats()
+
+    func resetUsage() {
+        usage.reset()
+        appendLog("本地用量统计已清零")
+    }
+
+    // MARK: - client-facing key
+
+    /// Key clients present to this gateway. Mirrors `AppSettings.gatewayKey`;
+    /// the engine keeps its own copy so `HTTPServer` can read it without
+    /// reaching into the settings object on the network queue.
+    @Published var gatewayKey: String = ""
+
+    @Published var requireKey: Bool = false {
+        didSet { server?.requireKey = requireKey }
+    }
+
+    func applyKey(_ key: String, require: Bool) {
+        gatewayKey = key
+        requireKey = require
+        server?.expectedKey = key
+        server?.requireKey = require
+        appendLog(require ? "客户端密钥校验已开启" : "客户端密钥校验已关闭")
+    }
+
+    // MARK: - endpoint diagnostics
+
+    /// One row per upstream endpoint, filled by `checkEndpoints()`.
+    @Published var endpointChecks: [[String: String]] = []
+
+    /// Probes every endpoint the account screens depend on, one at a time.
+    ///
+    /// Answers the only question that matters when a panel is empty: is it the
+    /// credential, one broken route, or the whole host? Done sequentially for
+    /// the same rate-limit reason as `refreshAccountPanels`.
+    func checkEndpoints() {
+        guard let client = upstream else {
+            endpointChecks = [["path": "—", "status": "—", "summary": "上游未初始化", "ok": "0"]]
+            return
+        }
+        guard upstreamConfig.isConfigured else {
+            endpointChecks = [["path": "—", "status": "—", "summary": "未配置凭据", "ok": "0"]]
+            return
+        }
+
+        appendLog("开始探测上游端点")
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+
+            let paths = [
+                "api/v1/userinfo",
+                "api/remote/v1/models",
+                "activity/growth",
+                "activity/growth/tasks"
+            ]
+            var results: [[String: String]] = []
+            let gate = DispatchSemaphore(value: 0)
+
+            for p in paths {
+                client.getJSON(p, timeout: 15) { r in
+                    results.append([
+                        "path": "/" + p,
+                        "status": "\(r.httpStatus)",
+                        "summary": r.summary,
+                        "ok": r.ok ? "1" : "0"
+                    ])
+                    gate.signal()
+                }
+                gate.wait()
+            }
+
+            DispatchQueue.main.async {
+                self.endpointChecks = results
+                let ok = results.filter { $0["ok"] == "1" }.count
+                self.appendLog("端点探测完成 · \(ok)/\(results.count) 可用")
+            }
+        }
+    }
+
 
     private func openAIModelList() -> [[String: Any]] {
         let ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
@@ -347,6 +661,9 @@ final class HTTPServer {
     var modelProvider: (() -> [[String: Any]])?
     /// Mirrors whether credentials are present, for `/healthz`.
     var upstreamConfigured: Bool = false
+    /// Optional client-facing key gate, mirrors `GatewayEngine.requireKey`.
+    var requireKey: Bool = false
+    var expectedKey: String = ""
 
     private let port: UInt16
     private var listener: NWListener?
@@ -473,11 +790,18 @@ final class HTTPServer {
             let path = String(parts[1])
 
             var contentLength = 0
+            var headerMap: [String: String] = [:]
             for line in lines.dropFirst() {
-                if line.lowercased().hasPrefix("content-length:") {
-                    let v = line.split(separator: ":", maxSplits: 1).last?
-                        .trimmingCharacters(in: .whitespaces) ?? "0"
-                    contentLength = Int(v) ?? 0
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let key = String(line[line.startIndex..<colon])
+                    .trimmingCharacters(in: .whitespaces)
+                    .lowercased()
+                let value = String(line[line.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespaces)
+                guard !key.isEmpty else { continue }
+                headerMap[key] = value
+                if key == "content-length" {
+                    contentLength = Int(value) ?? 0
                 }
             }
             if contentLength > self.maxBodyBytes {
@@ -494,19 +818,46 @@ final class HTTPServer {
 
             let body = contentLength > 0 ? buf.subdata(in: bodyStart..<(bodyStart + contentLength)) : Data()
             self.onRequest?()
-            self.route(method: method, path: path, body: body, conn: conn)
+            self.route(method: method, path: path, body: body, headers: headerMap, conn: conn)
         }
     }
 
     // MARK: routing
 
-    private func route(method: String, path: String, body: Data, conn: NWConnection) {
+    private func route(method: String, path: String, body: Data,
+                       headers: [String: String], conn: NWConnection) {
         let cleanPath = path.split(separator: "?").first.map(String.init) ?? path
         onLog?("\(method) \(cleanPath)")
 
         if method == "OPTIONS" {
             respondRaw(conn, status: 204, contentType: "text/plain", body: Data())
             return
+        }
+
+        // Optional key gate.
+        //
+        // Off by default because the app's whole point is "paste the base URL
+        // into any client and it works". Turning it on protects a phone that is
+        // reachable from the local network, and only guards the API surface —
+        // the info page and /healthz stay open so a browser can still be used
+        // to check the service is alive.
+        let guarded = (cleanPath.hasPrefix("/v1/") || cleanPath == "/models")
+        if guarded && requireKey && !expectedKey.isEmpty {
+            let presented = (headers["authorization"] ?? "")
+                .replacingOccurrences(of: "Bearer ", with: "")
+                .replacingOccurrences(of: "bearer ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if presented != expectedKey {
+                onLog?("拒绝：密钥不匹配")
+                respondJSON(conn, status: 401, object: [
+                    "error": [
+                        "message": "invalid api key",
+                        "type": "invalid_request_error",
+                        "code": "invalid_api_key"
+                    ]
+                ])
+                return
+            }
         }
 
         switch (method, cleanPath) {
@@ -557,9 +908,27 @@ final class HTTPServer {
         // The reply lands well after this function returns. The connection is
         // left open (nothing cancels it until respondRaw sends), so a slow
         // upstream turn still reaches the caller.
+        let started = Date()
         handler(model, messages) { [weak self] payload in
             guard let self = self else { return }
             let isError = payload["error"] != nil
+
+            // Local usage counters. This is the only place that knows the model
+            // id, the round-trip time and the token counts at once, so the
+            // 用量 screen reads from here instead of re-parsing the log ring.
+            let choices = payload["choices"] as? [[String: Any]]
+            let message = choices?.first?["message"] as? [String: Any]
+            let content = message?["content"] as? String ?? ""
+            let u = payload["usage"] as? [String: Any]
+            self.usage.record(
+                model: model,
+                ok: !isError,
+                latency: Date().timeIntervalSince(started),
+                chars: content.count,
+                promptTokens: Self.int(u?["prompt_tokens"]) ?? 0,
+                completionTokens: Self.int(u?["completion_tokens"]) ?? 0
+            )
+
             self.respondJSON(conn, status: isError ? 502 : 200, object: payload)
         }
     }
