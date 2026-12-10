@@ -797,6 +797,203 @@ struct PromptPage: View {
     }
 }
 
+// MARK: - 身份伪装
+
+/// Outbound identity: what the upstream believes is calling.
+///
+/// Mirrors the desktop gateway's `headers.go`. The header shape is not cosmetic
+/// — a bare bearer token gets 401 even when valid, because the upstream checks
+/// the client shape first.
+///
+/// The TLS half of the desktop's disguise (`tlsmimic.go`) has no counterpart
+/// here: iOS pins the ClientHello to Apple's TLS stack.
+struct DisguisePage: View {
+    @EnvironmentObject var identity: IdentityProfile
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var showPreview = true
+
+    /// What the next request will actually carry, merged the same way
+    /// `UpstreamClient.headers` merges it.
+    private var preview: [(String, String)] {
+        var h: [String: String] = [
+            "Authorization": "Bearer <accessToken>",
+            "X-Device-Token": "<deviceToken>",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-Client-Product": upstream.clientProduct,
+            "X-Client-Version": upstream.clientVersion,
+            "X-Client-Platform": upstream.clientPlatform,
+            "X-IDE-Name": upstream.ideName,
+            "X-IDE-Type": upstream.ideType,
+            "X-IDE-Version": upstream.ideVersion
+        ]
+        if !upstream.userId.isEmpty { h["X-User-Id"] = upstream.userId }
+        for (k, v) in identity.headerBlock() { h[k] = v }
+        return h.sorted { $0.key.lowercased() < $1.key.lowercased() }
+            .map { ($0.key, $0.value) }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(
+                title: "身份档位",
+                subtitle: "上游先看请求形状，再看令牌。形状不对，令牌有效也会 401",
+                icon: "theatermasks"
+            ) {
+                Picker("", selection: Binding(
+                    get: { identity.tier },
+                    set: { t in
+                        identity.tier = t
+                        identity.save()
+                    }
+                )) {
+                    ForEach(IdentityProfile.Tier.allCases) { t in
+                        Text(t.label).tag(t)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Text(identity.tier.detail)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                GlassDivider()
+
+                InfoRow(label: "UA", value: identity.effectiveUserAgent, mono: true)
+                InfoRow(label: "X-Product", value: identity.tier == .minimal ? "不发送" : IdentityProfile.productType)
+                InfoRow(label: "汇总", value: identity.summary)
+            }
+
+            PanelCard(title: "附加头", icon: "slider.horizontal.3") {
+                Toggle(isOn: Binding(
+                    get: { identity.stainlessHeaders },
+                    set: { on in identity.stainlessHeaders = on; identity.save() }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("X-Stainless 组")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text("内置 CLI 经 OpenAI SDK 发请求时会带这一组；缺了形状就对不上")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                GlassDivider()
+
+                Toggle(isOn: Binding(
+                    get: { identity.forwardHeaders },
+                    set: { on in identity.forwardHeaders = on; identity.save() }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("转发链头（XFF）")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text("X-Forwarded-For / X-Real-IP / X-Client-IP；默认关，因为手机没有真实代理链")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                GlassDivider()
+
+                fieldRowLocal("自定义 User-Agent", text: Binding(
+                    get: { identity.customUA },
+                    set: { identity.customUA = $0; identity.save() }
+                ), placeholder: "留空 = 按档位自动生成")
+            }
+
+            PanelCard(title: "下一个请求会带什么", icon: "doc.text.magnifyingglass") {
+                Button {
+                    showPreview.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showPreview ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(showPreview ? "收起" : "展开完整头列表")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundColor(Theme.accent)
+                }
+                .glassButton()
+
+                if showPreview {
+                    ForEach(Array(preview.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(row.0)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundColor(Theme.accent)
+                                .frame(width: 170, alignment: .leading)
+                            Text(row.1)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundColor(Theme.muted(scheme))
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+
+            PanelCard(
+                title: "iOS 上做不到的三项",
+                subtitle: "不是没写，是平台没有这个接口",
+                icon: "exclamationmark.shield"
+            ) {
+                ForEach(Array(IdentityProfile.unsupported.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "minus.circle")
+                                .font(.system(size: 9))
+                                .foregroundColor(Theme.danger)
+                            Text(item.0)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(Theme.foreground(scheme))
+                        }
+                        Text(item.1)
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    GlassDivider()
+                }
+                Text("桌面端靠 tlsmimic.go 复刻 Electron 的 ClientHello（JA3 1a3153f3…）。iOS 的 URLSession 走 Apple 自己的 TLS 栈，Network.framework 也只能设版本和密码套件，JA3 由系统决定、App 无接口。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.faint(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func fieldRowLocal(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(Theme.muted(scheme))
+            TextField(placeholder, text: text)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Theme.foreground(scheme))
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Theme.border(scheme).opacity(0.6), lineWidth: 1)
+                )
+        }
+    }
+}
+
 // MARK: - 密钥
 
 /// The API key clients present to this local gateway.
