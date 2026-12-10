@@ -577,20 +577,18 @@ final class GatewayEngine: ObservableObject {
         checkinBusy = true
         checkinMessage = "签到中…"
 
-        let uid = accountUID.isEmpty ? upstreamConfig.userId : accountUID
-        let deviceID = accountDeviceID
-
-        client.checkin(uid: uid, deviceID: deviceID) { [weak self] out in
+        client.checkin { [weak self] out in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.checkinBusy = false
                 self.checkinMessage = out.message
                 if out.ok {
-                    let total = out.credits + out.extraCredits
-                    if total > 0 {
-                        self.points = Int(total)
+                    if out.credits > 0 {
+                        self.points = Int(out.credits)
                     }
-                    self.streakDays = max(self.streakDays, 1)
+                    if out.streakDays > 0 {
+                        self.streakDays = out.streakDays
+                    }
                 }
                 self.appendLog("签到 · \(out.phase) · \(out.message)")
                 // Points moved (or the day was already claimed) — pull fresh
