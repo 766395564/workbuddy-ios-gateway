@@ -608,9 +608,11 @@ struct EarnPage: View {
 struct PromptPage: View {
     @EnvironmentObject var engine: GatewayEngine
     @EnvironmentObject var prompt: PromptInjectConfig
+    @EnvironmentObject var sanitizer: RequestSanitizer
     @Environment(\.colorScheme) private var scheme
 
     @State private var saved = false
+    @State private var showRules = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -696,6 +698,72 @@ struct PromptPage: View {
                     }
                     .glassButton()
                 }
+            }
+
+            PanelCard(
+                title: "出站请求指纹脱敏",
+                subtitle: "上游按逐字匹配拦请求时，改写那几个会误触的模板句",
+                icon: "shield.lefthalf.filled"
+            ) {
+                Toggle(isOn: Binding(
+                    get: { sanitizer.enabled },
+                    set: { on in
+                        sanitizer.enabled = on
+                        sanitizer.save()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("开启脱敏")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(sanitizer.enabled
+                             ? "命中 \(sanitizer.activeRuleCount()) 条规则的文本会被改写"
+                             : "原样转发，命中指纹时上游可能回 400")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                    }
+                }
+
+                GlassDivider()
+
+                Button {
+                    showRules.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showRules ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(showRules ? "收起规则" : "看看具体改了什么")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundColor(Theme.accent)
+                }
+                .glassButton()
+
+                if showRules {
+                    ForEach(Array(RequestSanitizer.rules.enumerated()), id: \.offset) { _, rule in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Text(rule.note)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                if rule.systemOnly {
+                                    TagChip(text: "仅 system", color: Theme.violet)
+                                }
+                            }
+                            Text("\(rule.needle.prefix(46))… → \(rule.replacement.prefix(46))…")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundColor(Theme.muted(scheme))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        GlassDivider()
+                    }
+                }
+
+                Text("只改出站请求体里的文本：不碰设备身份、不改 TLS、不动机器码。桌面端默认开着，因为不改这些模板句时请求会直接被 400 拒掉。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             PanelCard(title: "生效行为", icon: "bolt") {
