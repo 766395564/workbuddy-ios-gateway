@@ -13,7 +13,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
     case overview, accounts, network, upstream
     case usage, logs, runtimeLog
     case points, earn, tasks
-    case models, keys
+    case models, prompt, keys
     case settings, selfTest
 
     var id: String { rawValue }
@@ -31,6 +31,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .earn:       return "积分获取"
         case .tasks:      return "任务中心"
         case .models:     return "模型与档位"
+        case .prompt:     return "提示词"
         case .keys:       return "密钥"
         case .settings:   return "配置"
         case .selfTest:   return "自检"
@@ -50,6 +51,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .earn:       return "plus.circle"
         case .tasks:      return "list.bullet.clipboard"
         case .models:     return "square.stack.3d.up"
+        case .prompt:     return "text.bubble"
         case .keys:       return "key.horizontal"
         case .settings:   return "slider.horizontal.3"
         case .selfTest:   return "checkmark.seal"
@@ -61,7 +63,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .overview, .accounts, .network, .upstream: return "连接"
         case .usage, .logs, .runtimeLog:                return "用量"
         case .points, .earn, .tasks:                    return "积分"
-        case .models, .keys:                            return "模型"
+        case .models, .prompt, .keys:                   return "模型"
         case .settings, .selfTest:                      return "系统"
         }
     }
@@ -342,7 +344,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v0.7.0 · 本地 iOS")
+                Text("v0.8.0 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -454,6 +456,7 @@ struct ContentView: View {
         case .earn:       EarnPage()
         case .tasks:      TasksPage()
         case .models:     ModelsPage()
+        case .prompt:     PromptPage()
         case .keys:       KeysPage()
         case .settings:   settingsPage
         case .selfTest:   selfTestPage
@@ -1506,7 +1509,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "0.7.0")
+                keyValue("版本", "0.8.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
