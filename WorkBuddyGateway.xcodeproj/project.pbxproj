@@ -14,6 +14,8 @@
 		AA00000000000000000007 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000007 /* AppSettings.swift */; };
 		AA00000000000000000008 /* KeepAliveAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000008 /* KeepAliveAudio.swift */; };
 		AA00000000000000000009 /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000009 /* SelfTest.swift */; };
+		AA00000000000000000010 /* UpstreamConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000010 /* UpstreamConfig.swift */; };
+		AA00000000000000000011 /* UpstreamClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000011 /* UpstreamClient.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,8 @@
 		BB00000000000000000007 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		BB00000000000000000008 /* KeepAliveAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAliveAudio.swift; sourceTree = "<group>"; };
 		BB00000000000000000009 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
+		BB00000000000000000010 /* UpstreamConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamConfig.swift; sourceTree = "<group>"; };
+		BB00000000000000000011 /* UpstreamClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamClient.swift; sourceTree = "<group>"; };
 		BB00000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000005 /* WorkBuddyGateway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -57,6 +61,8 @@
 				BB00000000000000000007 /* AppSettings.swift */,
 				BB00000000000000000008 /* KeepAliveAudio.swift */,
 				BB00000000000000000009 /* SelfTest.swift */,
+				BB00000000000000000010 /* UpstreamConfig.swift */,
+				BB00000000000000000011 /* UpstreamClient.swift */,
 				BB00000000000000000004 /* Info.plist */,
 			);
 			path = Sources;
@@ -145,6 +151,8 @@
 				AA00000000000000000007 /* AppSettings.swift in Sources */,
 				AA00000000000000000008 /* KeepAliveAudio.swift in Sources */,
 				AA00000000000000000009 /* SelfTest.swift in Sources */,
+				AA00000000000000000010 /* UpstreamConfig.swift in Sources */,
+				AA00000000000000000011 /* UpstreamClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -211,7 +219,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.1;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -233,7 +241,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.1;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
