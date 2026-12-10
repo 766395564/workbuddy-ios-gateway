@@ -88,7 +88,7 @@ struct UsagePage: View {
                     Text(stats.requests == 0
                          ? "还没有请求经过本机"
                          : "最近一次 \(msText(stats.lastLatency)) · 失败 \(stats.failures) 次")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.muted(scheme))
                     Spacer()
                     Button { engine.resetUsage() } label: {
@@ -271,7 +271,7 @@ struct ModelsPage: View {
 
                 HStack {
                     Text("兜底模型")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundColor(Theme.muted(scheme))
                     Spacer(minLength: 8)
                     TextField(
@@ -306,12 +306,12 @@ struct ModelsPage: View {
 
             PanelCard(title: "档位说明", icon: "info.circle") {
                 Text("映射只改发给上游的 model_name，不影响客户端请求里的名字。配错会直接反映在请求记录的上游错误里。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
                 Text("右侧开关是「隐藏」：隐藏后该模型不再出现在客户端拉到的 /v1/models 列表里，但客户端直接点名调用仍然可用——隐藏是少广告，不是封禁。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -371,7 +371,7 @@ struct PointsPage: View {
                             .fill(statusColor.opacity(0.9))
                             .frame(width: 6, height: 6)
                         Text(engine.extrasState)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                         Spacer()
                         Button { engine.refreshAccountPanels() } label: {
@@ -399,7 +399,7 @@ struct PointsPage: View {
                         HStack(alignment: .top, spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row["title"] ?? "—")
-                                    .font(.system(size: 12.5))
+                                    .font(.system(size: 13))
                                     .foregroundColor(Theme.foreground(scheme))
                                 if let d = row["detail"], !d.isEmpty {
                                     Text(d)
@@ -422,7 +422,7 @@ struct PointsPage: View {
 
             PanelCard(title: "怎么拿到积分", icon: "lightbulb") {
                 Text("积分只能由你自己的账号在上游产生：签到、做任务、连续登录。签到要点一次签一次，不会后台自动跑。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -479,7 +479,7 @@ struct TasksPage: View {
                             }
                             if let d = row["detail"], !d.isEmpty {
                                 Text(d)
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 11))
                                     .foregroundColor(Theme.muted(scheme))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -500,7 +500,7 @@ struct TasksPage: View {
 
             PanelCard(title: "说明", icon: "info.circle") {
                 Text("任务只做展示，不提供一键领取。签到是单独的写接口，已经接在「积分获取」页——手动点一次，不排程、不重试。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -565,7 +565,7 @@ struct EarnPage: View {
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundColor(Theme.foreground(scheme))
                                 Text(item.2)
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 11))
                                     .foregroundColor(Theme.muted(scheme))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -608,7 +608,7 @@ struct EarnPage: View {
                                   ? "checkmark.seal.fill" : "info.circle")
                                 .font(.system(size: 10))
                             Text(engine.checkinMessage)
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .foregroundColor(engine.checkinMessage.contains("成功")
@@ -632,17 +632,17 @@ struct EarnPage: View {
 
             PanelCard(title: "签到的真实限制", icon: "exclamationmark.triangle") {
                 Text("上游规定「每台设备每日只能签一个号」。这里的设备号按账号稳定派生，不会轮换——轮换就是绕过这条限制。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
                 Text("签到走 billing 域的两个 POST：/v2/billing/meter/checkin-activity-status 查状态，/v2/billing/meter/daily-checkin 领取。都用 Bearer 认证，和对话同域同源。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
                 Text("只在你点按钮时执行一次：不排程、不后台重试、不做「连续签到保活」。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -689,10 +689,10 @@ struct PromptPage: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: prompt.mode.symbol)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.accent)
                     Text(prompt.mode.detail)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.muted(scheme))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -702,7 +702,7 @@ struct PromptPage: View {
                 ZStack(alignment: .topLeading) {
                     if prompt.text.isEmpty {
                         Text("在这里粘贴要注入的系统提示词…")
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .foregroundColor(Theme.faint(scheme))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 14)
@@ -712,7 +712,7 @@ struct PromptPage: View {
                         get: { prompt.text },
                         set: { prompt.text = $0 }
                     ))
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundColor(Theme.foreground(scheme))
                     .frame(minHeight: 190)
                     .padding(.horizontal, 7)
@@ -730,7 +730,7 @@ struct PromptPage: View {
 
                 HStack(spacing: 6) {
                     Text(prompt.summary)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(prompt.isActive ? Theme.success : Theme.muted(scheme))
                     Spacer()
                     if prompt.text.isEmpty {
@@ -766,12 +766,12 @@ struct PromptPage: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("开启脱敏")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text(sanitizer.enabled
                              ? "命中 \(sanitizer.activeRuleCount()) 条规则的文本会被改写"
                              : "原样转发，命中指纹时上游可能回 400")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                     }
                 }
@@ -785,7 +785,7 @@ struct PromptPage: View {
                         Image(systemName: showRules ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                         Text(showRules ? "收起规则" : "看看具体改了什么")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                     }
                     .foregroundColor(Theme.accent)
                 }
@@ -813,7 +813,7 @@ struct PromptPage: View {
                 }
 
                 Text("只改出站请求体里的文本：不碰设备身份、不改 TLS、不动机器码。桌面端默认开着，因为不改这些模板句时请求会直接被 400 拒掉。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -824,7 +824,7 @@ struct PromptPage: View {
                 InfoRow(label: "替换", value: "丢掉客户端 system，只发我们的")
                 GlassDivider()
                 Text("改完立即生效，下一个请求就带上，不需要重启服务。只影响聊天转发，不影响 /v1/models 和健康检查。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -835,7 +835,7 @@ struct PromptPage: View {
                 InfoRow(label: "custom + file", value: "→ 替换")
                 GlassDivider()
                 Text("桌面端改完必须重启网关进程；这里不用。两处是独立的，手机端这一份只作用于经这台手机转发的请求。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -909,7 +909,7 @@ struct DisguisePage: View {
                 .labelsHidden()
 
                 Text(identity.tier.detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -927,10 +927,10 @@ struct DisguisePage: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("X-Stainless 组")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text("内置 CLI 经 OpenAI SDK 发请求时会带这一组；缺了形状就对不上")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -944,10 +944,10 @@ struct DisguisePage: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("转发链头（XFF）")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text("X-Forwarded-For / X-Real-IP / X-Client-IP；默认关，因为手机没有真实代理链")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -969,7 +969,7 @@ struct DisguisePage: View {
                         Image(systemName: showPreview ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                         Text(showPreview ? "收起" : "展开完整头列表")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                     }
                     .foregroundColor(Theme.accent)
                 }
@@ -1025,7 +1025,7 @@ struct DisguisePage: View {
     private func fieldRowLocal(_ label: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundColor(Theme.muted(scheme))
             TextField(placeholder, text: text)
                 .font(.system(size: 11, design: .monospaced))
@@ -1093,12 +1093,12 @@ struct KeysPage: View {
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("要求客户端携带密钥")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text(settings.requireKey
                              ? "缺 Authorization 的请求会被 401 挡掉"
                              : "当前任意 Authorization 都能通过")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                     }
                 }
@@ -1133,7 +1133,7 @@ struct KeysPage: View {
 
             PanelCard(title: "客户端怎么填", icon: "doc.text") {
                 Text("Base URL 用概览页那个地址；API Key 填上面这串。多数 OpenAI 兼容客户端只支持自定义 Base URL 和 Key 两项。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
@@ -1255,7 +1255,7 @@ struct NetworkPage: View {
                 } else {
                     if engine.endpointChecks.isEmpty {
                         Text("点下面的按钮开始探测")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                             .foregroundColor(Theme.muted(scheme))
                     } else {
                         ForEach(Array(engine.endpointChecks.enumerated()), id: \.offset) { _, row in
@@ -1297,7 +1297,7 @@ struct NetworkPage: View {
 
             PanelCard(title: "代理说明", icon: "arrow.triangle.swap") {
                 Text("iOS 里 URLSession 跟随系统代理，App 无法单独指定。要让上游走代理，只能在系统 Wi-Fi 设置里配 HTTP 代理，或者用全局 VPN。这里不做假开关。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
