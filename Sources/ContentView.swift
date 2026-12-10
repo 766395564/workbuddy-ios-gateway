@@ -357,7 +357,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.4.1 · 本地 iOS")
+                Text("v1.4.2 · 本地 iOS")
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -1776,7 +1776,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.4.1")
+                keyValue("版本", "1.4.2")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
