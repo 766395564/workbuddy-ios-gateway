@@ -13,7 +13,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
     case overview, accounts, network, upstream
     case usage, logs, runtimeLog
     case points, earn, tasks
-    case models, prompt, keys
+    case models, prompt, disguise, keys
     case settings, selfTest
 
     var id: String { rawValue }
@@ -32,6 +32,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .tasks:      return "任务中心"
         case .models:     return "模型与档位"
         case .prompt:     return "提示词"
+        case .disguise:   return "身份伪装"
         case .keys:       return "密钥"
         case .settings:   return "配置"
         case .selfTest:   return "自检"
@@ -52,6 +53,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .tasks:      return "list.bullet.clipboard"
         case .models:     return "square.stack.3d.up"
         case .prompt:     return "text.bubble"
+        case .disguise:   return "theatermasks"
         case .keys:       return "key.horizontal"
         case .settings:   return "slider.horizontal.3"
         case .selfTest:   return "checkmark.seal"
@@ -63,7 +65,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         case .overview, .accounts, .network, .upstream: return "连接"
         case .usage, .logs, .runtimeLog:                return "用量"
         case .points, .earn, .tasks:                    return "积分"
-        case .models, .prompt, .keys:                   return "模型"
+        case .models, .prompt, .disguise, .keys:        return "模型"
         case .settings, .selfTest:                      return "系统"
         }
     }
@@ -457,6 +459,7 @@ struct ContentView: View {
         case .tasks:      TasksPage()
         case .models:     ModelsPage()
         case .prompt:     PromptPage()
+        case .disguise:   DisguisePage()
         case .keys:       KeysPage()
         case .settings:   settingsPage
         case .selfTest:   selfTestPage
