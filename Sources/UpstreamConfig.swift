@@ -16,7 +16,7 @@ final class UpstreamConfig: ObservableObject {
     /// Which upstream host to talk to. Trae / WorkBuddy expose the same remote
     /// API surface on several hostnames; the field stays editable so a change
     /// on their side does not need a rebuild.
-    @Published var baseURL: String = "https://work.trae.cn"
+    @Published var baseURL: String = "https://www.workbuddy.cn"
 
     // MARK: - credentials
 
