@@ -80,37 +80,40 @@ final class UpstreamClient {
         let trace = UpstreamClient.randomHex(16)
         let traceparent = "00-\(trace)-\(UpstreamClient.randomHex(8))-01"
 
+        // Header shape copied from the desktop gateway's `ChatHeaders`
+        // (internal/upstream/headers.go). These are not cosmetic: the upstream
+        // decides which product line is calling from them, and the wrong set
+        // gets rejected before the token is even looked at.
         var h: [String: String] = [
             "Authorization": "Bearer \(config.accessToken)",
-
             "Accept": accept,
             "Content-Type": "application/json",
 
-            "User-Agent": "WorkBuddy/\(config.clientVersion) (\(config.clientPlatform))",
+            "X-Requested-With": "XMLHttpRequest",
 
-            "X-Device-Token": config.deviceToken,
-            "X-Client-Product": config.clientProduct,
-            "X-Client-Version": config.clientVersion,
-            "X-Client-Platform": config.clientPlatform,
-            "X-IDE-Name": config.ideName,
-            "X-IDE-Type": config.ideType,
-            "X-IDE-Version": config.ideVersion,
-
-            "X-Agent-Type": "solo_work_remote",
-            "X-Agent-Runtime": "remote",
-            "X-Agent-Intent": "chat",
+            // WorkBuddy chat shape (not Trae's `solo_work_remote`).
+            "X-Agent-Intent": "craft",
+            "X-Agent-Type": "main",
+            "X-Agent-Runtime": "local-agent",
             "X-Agent-Purpose": "chat",
+
+            // Opt out of using this conversation for model training; the
+            // official desktop sends true by default.
+            "X-Private-Data": "true",
+
+            "X-Product": IdentityProfile.productType,
+            "X-Domain": config.normalizedBase?.host ?? "www.workbuddy.cn",
 
             "X-Request-ID": rid,
             "X-Trace-ID": trace,
             "traceparent": traceparent,
 
-            "X-Product": config.clientProduct,
-            "X-Domain": "work",
-
             "Sec-Ch-Ua-Mobile": "?0"
         ]
 
+        // Optional on the upstream side — the desktop gateway sends it only when
+        // the user supplied one. OAuth login never returns one.
+        if !config.deviceToken.isEmpty { h["X-Device-Token"] = config.deviceToken }
         if !config.userId.isEmpty { h["X-User-Id"] = config.userId }
 
         // Identity profile wins over the base set: it is the layer that knows
@@ -143,7 +146,11 @@ final class UpstreamClient {
         guard let base = config.normalizedBase else {
             var r = ProbeResult(); r.summary = "上游地址无效"; completion(r); return
         }
-        var req = URLRequest(url: base.appendingPathComponent("api/v1/userinfo"))
+        // `/api/v1/userinfo` belongs to a different product line (Qoder) and
+        // answers 404 here. `/v2/activity/growth/tasks` is a real WorkBuddy
+        // endpoint and returns 200 with a task list, so it doubles as the
+        // cheapest credential probe.
+        var req = URLRequest(url: base.appendingPathComponent("v2/activity/growth/tasks"))
         req.httpMethod = "GET"
         req.timeoutInterval = 20
         for (k, v) in headers(accept: "application/json") {
@@ -160,7 +167,7 @@ final class UpstreamClient {
                 r.rawBody = String(data: data, encoding: .utf8) ?? ""
                 if status == 200 {
                     r.ok = true
-                    r.summary = UpstreamClient.describeUserInfo(r.rawBody)
+                    r.summary = UpstreamClient.describeTasks(r.rawBody)
                 } else if status == 401 {
                     r.summary = "HTTP 401 —— 凭据或客户端身份头不被接受"
                 } else if status == 403 {
@@ -174,6 +181,20 @@ final class UpstreamClient {
             self?.log("上游探测 userinfo → \(r.httpStatus) \(r.summary)")
             completion(r)
         }.resume()
+    }
+
+    private static func describeTasks(_ body: String) -> String {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
+            return "HTTP 200（响应不是 JSON）"
+        }
+        if let code = (obj["code"] as? NSNumber)?.intValue, code != 0 {
+            return "HTTP 200 · 业务码 \\(code) \\(obj["msg"] as? String ?? "")"
+        }
+        let inner = (obj["data"] as? [String: Any]) ?? obj
+        if let tasks = inner["tasks"] as? [[String: Any]] {
+            return "HTTP 200 · \\(tasks.count) 个任务"
+        }
+        return "HTTP 200 · 凭据有效"
     }
 
     private static func describeUserInfo(_ body: String) -> String {
@@ -256,49 +277,47 @@ final class UpstreamClient {
         getJSON("api/v1/userinfo", completion: completion)
     }
 
-    // MARK: - daily check-in
+    // MARK: - daily check-in (WorkBuddy)
 
-    /// Result of one manual check-in attempt.
     struct CheckinOutcome {
         var ok = false
         var alreadyCheckedIn = false
         var unavailable = false
         var credits: Double = 0
-        var extraCredits: Double = 0
+        var streakDays: Int = 0
         var message = ""
         var httpStatus = 0
         var rawBody = ""
         var phase = ""
     }
 
-    /// Trae's check-in lives on a different origin and a different auth scheme
-    /// than the chat API: `api.trae.cn`, header `Cloud-IDE-JWT` instead of
-    /// `Bearer`, plus a 16-digit numeric device id.
+    /// WorkBuddy daily check-in.
     ///
-    /// Two-phase by design, mirroring the official desktop client: query
-    /// `checkin_credits/status` first (it answers `enable` / `checked_in` /
-    /// `did_checked_in`), then only POST `claim` when the day is still open.
+    /// Two POSTs, both against `billingBase` (www.workbuddy.cn), both with an
+    /// empty JSON object as the body — GET returns 404, which is what made this
+    /// look broken at first:
     ///
-    /// Scope: runs once per tap. No scheduler, no retry loop, and the derived
-    /// device id is stable per account — rotating it would defeat the upstream's
-    /// "one account per device per day" rule.
-    func checkin(uid: String,
-                 deviceID: String,
-                 completion: @escaping (CheckinOutcome) -> Void) {
-        let did = UpstreamClient.checkinDeviceID(explicit: deviceID, uid: uid)
-        let base = "https://api.trae.cn"
-        let payload = Data(#"{"req_source":1}"#.utf8)
+    ///     POST /v2/billing/meter/checkin-activity-status
+    ///       → { active, today_checked_in, streak_days, daily_credit, today_credit }
+    ///     POST /v2/billing/meter/daily-checkin        (only when not yet checked in)
+    ///
+    /// These are WorkBuddy endpoints. The earlier implementation used Trae's
+    /// `api.trae.cn/trae/api/v2/ug/checkin_credits/*`, which a WorkBuddy account
+    /// cannot reach at all.
+    func checkin(completion: @escaping (CheckinOutcome) -> Void) {
+        guard let base = config.normalizedBase else {
+            var o = CheckinOutcome(); o.message = "上游地址无效"; completion(o); return
+        }
+        guard !config.accessToken.isEmpty else {
+            var o = CheckinOutcome(); o.message = "未配置 accessToken"; completion(o); return
+        }
 
         func post(_ path: String, _ done: @escaping ([String: Any]?, Int, String) -> Void) {
-            guard let url = URL(string: base + path) else {
-                done(nil, 0, "地址无效")
-                return
-            }
-            var req = URLRequest(url: url)
+            var req = URLRequest(url: base.appendingPathComponent(path))
             req.httpMethod = "POST"
-            req.httpBody = payload
             req.timeoutInterval = 30
-            for (k, v) in checkinHeaders(did: did) {
+            req.httpBody = Data("{}".utf8)
+            for (k, v) in headers(accept: "application/json") {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             URLSession.shared.dataTask(with: req) { data, response, error in
@@ -307,39 +326,37 @@ final class UpstreamClient {
                     done(nil, status, "网络错误：\(error.localizedDescription)")
                     return
                 }
-                guard let data = data else {
-                    done(nil, status, "空响应")
-                    return
-                }
+                guard let data = data else { done(nil, status, "空响应"); return }
                 let body = String(data: data, encoding: .utf8) ?? ""
                 done(UpstreamClient.jsonObject(body), status, body)
             }.resume()
         }
 
-        post("/trae/api/v2/ug/checkin_credits/status") { obj, status, raw in
+        post("v2/billing/meter/checkin-activity-status") { obj, status, raw in
             var out = CheckinOutcome()
             out.httpStatus = status
             out.phase = "status"
-            out.rawBody = String(raw.prefix(1500))
+            out.rawBody = String(raw.prefix(1200))
 
             guard let obj = obj else {
                 out.message = "状态查询失败 HTTP \(status)"
                 completion(out)
                 return
             }
-            if let code = UpstreamClient.num(obj["code"]), code != 0 {
-                out.message = "状态查询被拒 (code=\(Int(code)))"
+            if let code = (obj["code"] as? NSNumber)?.intValue, code != 0 {
+                out.message = "状态查询被拒 code=\(code) \(obj["msg"] as? String ?? "")"
                 completion(out)
                 return
             }
-            let enable = obj["enable"] as? Bool ?? false
-            let checked = obj["checked_in"] as? Bool ?? false
-            out.credits = UpstreamClient.num(obj["credits"]) ?? 0
-            out.extraCredits = UpstreamClient.num(obj["extra_credits"]) ?? 0
+            let d = (obj["data"] as? [String: Any]) ?? obj
+            let active = d["active"] as? Bool ?? true
+            let checked = d["today_checked_in"] as? Bool ?? false
+            out.streakDays = (d["streak_days"] as? NSNumber)?.intValue ?? 0
+            out.credits = (d["today_credit"] as? NSNumber)?.doubleValue ?? 0
 
-            if !enable {
+            if !active {
                 out.unavailable = true
-                out.message = "官方未开放每日签到"
+                out.message = "该账号未开放签到"
                 completion(out)
                 return
             }
@@ -347,101 +364,40 @@ final class UpstreamClient {
                 out.ok = true
                 out.alreadyCheckedIn = true
                 out.message = "今日已签到"
-                completion(out)
-                return
-            }
-            if let didChecked = obj["did_checked_in"] as? Bool, didChecked {
-                out.message = "该设备今日已为其他账号签到"
+                    + (out.credits > 0 ? " · 今日 +\(UpstreamClient.trimZero(out.credits))" : "")
                 completion(out)
                 return
             }
 
-            post("/trae/api/v2/ug/checkin_credits/claim") { obj2, status2, raw2 in
+            post("v2/billing/meter/daily-checkin") { obj2, status2, raw2 in
                 var claimed = out
                 claimed.phase = "claim"
                 claimed.httpStatus = status2
-                claimed.rawBody = String(raw2.prefix(1500))
+                claimed.rawBody = String(raw2.prefix(1200))
 
                 guard let obj2 = obj2 else {
-                    claimed.message = "领取失败 HTTP \(status2)"
+                    claimed.message = "签到失败 HTTP \(status2)"
                     completion(claimed)
                     return
                 }
-                if let code = UpstreamClient.num(obj2["code"]), code != 0 {
-                    switch Int(code) {
-                    case 9095:
-                        claimed.message = "该设备今日已为其他账号签到（9095）"
-                    case 9074:
-                        claimed.message = "需重新授权登录，或填写客户端 did（9074）"
-                    default:
-                        claimed.message = "领取被拒 (code=\(Int(code)))"
-                    }
+                if let code = (obj2["code"] as? NSNumber)?.intValue, code != 0 {
+                    claimed.message = "签到被拒 code=\(code) \(obj2["msg"] as? String ?? "")"
                     completion(claimed)
                     return
+                }
+                let d2 = (obj2["data"] as? [String: Any]) ?? obj2
+                if let c = (d2["today_credit"] as? NSNumber)?.doubleValue, c > 0 {
+                    claimed.credits = c
+                }
+                if let s = (d2["streak_days"] as? NSNumber)?.intValue {
+                    claimed.streakDays = s
                 }
                 claimed.ok = true
-                if let c = UpstreamClient.num(obj2["credits"]) { claimed.credits = c }
-                if let e = UpstreamClient.num(obj2["extra_credits"]) { claimed.extraCredits = e }
-                let total = claimed.credits + claimed.extraCredits
-                claimed.message = total > 0
-                    ? "签到成功 +\(UpstreamClient.trimZero(total)) credits"
-                    : "签到成功"
+                claimed.message = "签到成功"
+                    + (claimed.credits > 0 ? " +\(UpstreamClient.trimZero(claimed.credits))" : "")
                 completion(claimed)
             }
         }
-    }
-
-    static let traeVersion = "3.4.28"
-    static let traeUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-        + "TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36"
-
-    private func checkinHeaders(did: String) -> [String: String] {
-        [
-            "Content-Type": "application/json",
-            "Authorization": "Cloud-IDE-JWT \(config.accessToken)",
-            "X-Device-Id": did,
-            "X-Device-Type": "linux",
-            "X-Os-Version": "Linux",
-            "X-App-Version": UpstreamClient.traeVersion,
-            "X-Rust-Request-Timeout": "30000",
-            "Origin": "https://work.trae.cn",
-            "User-Agent": UpstreamClient.traeUA,
-            "Sec-Fetch-Site": "same-site",
-            "Sec-Fetch-Mode": "no-cors",
-            "Sec-Fetch-Dest": "empty",
-            "Accept-Language": "en-US",
-            "Priority": "u=4, i"
-        ]
-    }
-
-    /// Reproduces the reference implementation's derived did: explicit numeric
-    /// id wins, otherwise sha256("trae-checkin-did:" + uid) folded into 16
-    /// digits (first 1–9, rest 0–9). Stable per account, never rotated.
-    static func checkinDeviceID(explicit: String, uid: String) -> String {
-        let e = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
-        if e.count == 16, e.allSatisfy({ $0.isNumber }) { return e }
-        let seed = uid.isEmpty ? explicit : uid
-        return deriveNumericID(seed: seed)
-    }
-
-    static func deriveNumericID(seed: String) -> String {
-        let digest = SHA256.hash(data: Data(("trae-checkin-did:" + seed).utf8))
-        let bytes = Array(digest)
-        var v1 = bytes[0..<8].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-        var v2 = bytes[8..<16].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-
-        var chars = [Character](repeating: "0", count: 16)
-        chars[0] = Character(UnicodeScalar(UInt8(49 + (v1 % 9))))
-        v1 /= 9
-        for i in 1..<8 {
-            chars[i] = Character(UnicodeScalar(UInt8(48 + (v1 % 10))))
-            v1 /= 10
-        }
-        for i in 8..<16 {
-            chars[i] = Character(UnicodeScalar(UInt8(48 + (v2 % 10))))
-            v2 /= 10
-        }
-        return String(chars)
     }
 
     static func jsonObject(_ raw: String) -> [String: Any]? {
@@ -461,7 +417,6 @@ final class UpstreamClient {
         if d == d.rounded() { return String(Int(d)) }
         return String(format: "%.1f", d)
     }
-
     // MARK: - models
 
     /// `GET /api/remote/v1/models`. Falls back to the local placeholder list
@@ -535,13 +490,25 @@ final class UpstreamClient {
 
     // MARK: - chat
 
-    /// Runs the two-step conversation and returns the merged assistant text.
+    /// Single-call conversation against WorkBuddy's OpenAI-compatible endpoint.
+    ///
+    /// This replaces the previous two-step Trae flow (create session → subscribe
+    /// SSE). The two product lines do not share an API surface:
+    ///
+    /// | | Trae (`work.trae.cn`) | WorkBuddy (`www.workbuddy.cn`) |
+    /// |---|---|---|
+    /// | 对话 | `POST /api/remote/v1/chat_sessions` + SSE | `POST /v2/chat/completions` |
+    /// | X-Agent-Type | `solo_work_remote` | `main` |
+    /// | X-Agent-Intent | `chat` | `craft` |
+    ///
+    /// A WorkBuddy account has no `chat_sessions` endpoint (measured: 404), so
+    /// the old implementation could never have worked for this account type.
     func chat(userText: String,
               clientModel: String,
               history: [[String: Any]],
               completion: @escaping (ChatResult) -> Void) {
 
-        guard config.normalizedBase != nil else {
+        guard let base = config.normalizedBase else {
             var r = ChatResult(); r.errorMessage = "上游地址无效"; completion(r); return
         }
         guard !config.accessToken.isEmpty else {
@@ -549,43 +516,36 @@ final class UpstreamClient {
         }
 
         let model = config.upstreamModel(for: clientModel)
-        let query = UpstreamClient.buildQuery(userText: userText, history: history)
+        var messages = history
+        messages.append(["role": "user", "content": userText])
 
+        // Official CLI body fields, from `internal/upstream/official_body.go`.
+        // Without them the endpoint answers 400 with an *empty* body, which is
+        // impossible to diagnose from the client.
+        let harness = "{\"schemaVersion\":1,\"harnessVersion\":\"\(IdentityProfile.cliVersion)\","
+            + "\"stepIndex\":0,\"agent\":{\"depth\":0}}"
         let payload: [String: Any] = [
-            "mode": "work",
-            "environment_id": "default",
-            "initial_message": [
-                "chat_session_id": "",
-                "content": [],
-                "query": query,
-                "model_name": model,
-                "agent_type": "solo_work_remote",
-                "agent_id": "solo_work_remote",
-                "model_selection_strategy": "manual",
-                "custom_model": NSNull(),
-                "common_params": "{\"biz_session_id\":\"\(UpstreamClient.randomHex(16))\",\"solo_chat_mode\":\"work\"}"
-            ],
-            "env": "remote",
-            "auto_create_project": false,
-            "origin": "web",
-            "__hit_shared_artifact_and_workroom": true,
-            "__hit_my_space": true
+            "model": model,
+            "messages": messages,
+            "stream": false,
+            "cache_retention": "long",
+            "extra_vars": [
+                "harnessMetadata": harness,
+                "initiator": "user"
+            ]
         ]
 
-        guard let base = config.normalizedBase else {
-            var r = ChatResult(); r.errorMessage = "上游地址无效"; completion(r); return
-        }
-
-        var req = URLRequest(url: base.appendingPathComponent("api/remote/v1/chat_sessions"))
+        var req = URLRequest(url: base.appendingPathComponent("v2/chat/completions"))
         req.httpMethod = "POST"
-        req.timeoutInterval = 30
-        let bodyData = (try? JSONSerialization.data(withJSONObject: payload, options: [])) ?? Data("{}".utf8)
+        req.timeoutInterval = 180
+        let bodyData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
         req.httpBody = bodyData
-        for (k, v) in headers(accept: "application/json") {
+        for (k, v) in headers(accept: "application/json",
+                              extraHeaders: ["X-Conversation-ID": UUID().uuidString]) {
             req.setValue(v, forHTTPHeaderField: k)
         }
 
-        log("上游建会话 · model=\(model) · \(userText.count) 字")
+        log("上游对话 · model=\(model) · \(userText.count) 字")
 
         URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             guard let self = self else { return }
@@ -594,29 +554,35 @@ final class UpstreamClient {
             result.httpStatus = status
 
             if let error = error {
-                result.errorMessage = "建会话网络错误：\(error.localizedDescription)"
-                completion(result); return
+                result.errorMessage = "网络错误：\(error.localizedDescription)"
+                completion(result)
+                return
             }
             guard let data = data else {
-                result.errorMessage = "建会话空响应"
-                completion(result); return
+                result.errorMessage = "空响应"
+                completion(result)
+                return
             }
             let bodyText = String(data: data, encoding: .utf8) ?? ""
-            if status != 200 {
-                result.errorMessage = "建会话 HTTP \(status)：\(UpstreamClient.clip(bodyText, 300))"
+            guard status == 200 else {
+                result.errorMessage = "HTTP \(status)：\(UpstreamClient.clip(bodyText, 300))"
                 self.log(result.errorMessage)
-                completion(result); return
+                completion(result)
+                return
             }
 
-            guard let (sid, mid) = UpstreamClient.parseSession(bodyText) else {
-                result.errorMessage = "建会话响应里没有 chat_session_id / message_id：\(UpstreamClient.clip(bodyText, 300))"
-                self.log(result.errorMessage)
-                completion(result); return
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let choices = obj["choices"] as? [[String: Any]]
+                let msg = choices?.first?["message"] as? [String: Any]
+                result.text = msg?["content"] as? String ?? ""
+                result.usage = obj["usage"] as? [String: Any]
+                if let cid = obj["id"] as? String { result.sessionId = cid }
             }
-            result.sessionId = sid
-            self.log("会话建立 · sid=\(UpstreamClient.clip(sid, 12)) mid=\(UpstreamClient.clip(mid, 12))")
-
-            self.subscribe(sessionId: sid, messageId: mid, into: result, completion: completion)
+            if result.text.isEmpty {
+                result.errorMessage = "响应里没有文本：\(UpstreamClient.clip(bodyText, 300))"
+                self.log(result.errorMessage)
+            }
+            completion(result)
         }.resume()
     }
 
