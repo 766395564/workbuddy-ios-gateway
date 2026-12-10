@@ -20,6 +20,7 @@
 		AA00000000000000000014 /* ExtraPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000014 /* ExtraPages.swift */; };
 		AA00000000000000000015 /* PromptInject.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000015 /* PromptInject.swift */; };
 		AA00000000000000000016 /* RequestSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000016 /* RequestSanitizer.swift */; };
+		AA00000000000000000017 /* IdentityProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000017 /* IdentityProfile.swift */; };
 		AA00000000000000000012 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000012 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -37,6 +38,7 @@
 		BB00000000000000000014 /* ExtraPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtraPages.swift; sourceTree = "<group>"; };
 		BB00000000000000000015 /* PromptInject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptInject.swift; sourceTree = "<group>"; };
 		BB00000000000000000016 /* RequestSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSanitizer.swift; sourceTree = "<group>"; };
+		BB00000000000000000017 /* IdentityProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityProfile.swift; sourceTree = "<group>"; };
 		BB00000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB00000000000000000005 /* WorkBuddyGateway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -77,6 +79,7 @@
 				BB00000000000000000014 /* ExtraPages.swift */,
 				BB00000000000000000015 /* PromptInject.swift */,
 				BB00000000000000000016 /* RequestSanitizer.swift */,
+				BB00000000000000000017 /* IdentityProfile.swift */,
 				BB00000000000000000004 /* Info.plist */,
 				BB00000000000000000012 /* Assets.xcassets */,
 			);
@@ -173,6 +176,7 @@
 				AA00000000000000000014 /* ExtraPages.swift in Sources */,
 				AA00000000000000000015 /* PromptInject.swift in Sources */,
 				AA00000000000000000016 /* RequestSanitizer.swift in Sources */,
+				AA00000000000000000017 /* IdentityProfile.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
