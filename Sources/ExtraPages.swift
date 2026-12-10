@@ -421,7 +421,7 @@ struct PointsPage: View {
             }
 
             PanelCard(title: "怎么拿到积分", icon: "lightbulb") {
-                Text("积分只能由你自己的账号在上游产生：签到、做任务、连续登录。这个 App 只读展示，不会替你自动签到或刷任务。")
+                Text("积分只能由你自己的账号在上游产生：签到、做任务、连续登录。签到要点一次签一次，不会后台自动跑。")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
@@ -499,7 +499,7 @@ struct TasksPage: View {
             }
 
             PanelCard(title: "说明", icon: "info.circle") {
-                Text("这里的任务只做展示。手动签到按钮需要单独的写接口，本轮没有接；自动签到和批量刷任务不在范围内。")
+                Text("任务只做展示，不提供一键领取。签到是单独的写接口，已经接在「积分获取」页——手动点一次，不排程、不重试。")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
@@ -527,7 +527,7 @@ struct EarnPage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelCard(title: "积分获取", subtitle: "只读展示，不替你做任何签到", icon: "plus.circle") {
+            PanelCard(title: "积分获取", subtitle: "手动签到，一次一签，不自动跑", icon: "plus.circle") {
                 if !upstream.isConfigured {
                     EmptyHint(
                         symbol: "person.crop.circle.badge.questionmark",
@@ -636,7 +636,7 @@ struct EarnPage: View {
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 GlassDivider()
-                Text("签到走的是独立域名 api.trae.cn，认证方式是 Cloud-IDE-JWT 而不是对话接口的 Bearer。所以它和聊天转发是两条独立的链路，一条挂了不影响另一条。")
+                Text("签到走 billing 域的两个 POST：/v2/billing/meter/checkin-activity-status 查状态，/v2/billing/meter/daily-checkin 领取。都用 Bearer 认证，和对话同域同源。")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
