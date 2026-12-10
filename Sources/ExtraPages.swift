@@ -542,6 +542,137 @@ struct EarnPage: View {
     }
 }
 
+// MARK: - 系统提示词
+
+/// Phone-side equivalent of the desktop gateway's 系统提示词模式 开关.
+///
+/// The desktop panel calls this 破甲开关 because it decides whether the client's
+/// system prompt survives the trip to the upstream. Same three outcomes here,
+/// implemented at the point where a request leaves this device.
+struct PromptPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var prompt: PromptInjectConfig
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var saved = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(
+                title: "系统提示词",
+                subtitle: "控制发给上游的 system，不影响客户端自己的设定",
+                icon: "text.bubble"
+            ) {
+                Picker("", selection: Binding(
+                    get: { prompt.mode },
+                    set: { m in
+                        prompt.mode = m
+                        prompt.save()
+                    }
+                )) {
+                    ForEach(PromptInjectConfig.Mode.allCases) { m in
+                        Text(m.label).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                HStack(spacing: 6) {
+                    Image(systemName: prompt.mode.symbol)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.accent)
+                    Text(prompt.mode.detail)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                GlassDivider()
+
+                ZStack(alignment: .topLeading) {
+                    if prompt.text.isEmpty {
+                        Text("在这里粘贴要注入的系统提示词…")
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.faint(scheme))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: Binding(
+                        get: { prompt.text },
+                        set: { prompt.text = $0 }
+                    ))
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.foreground(scheme))
+                    .frame(minHeight: 190)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 7)
+                    .background(Color.clear)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Theme.border(scheme).opacity(0.7), lineWidth: 1)
+                )
+
+                HStack(spacing: 6) {
+                    Text(prompt.summary)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(prompt.isActive ? Theme.success : Theme.muted(scheme))
+                    Spacer()
+                    if prompt.text.isEmpty {
+                        Button {
+                            prompt.text = PromptInjectConfig.template
+                        } label: {
+                            ActionCapsule(text: "填入模板", prominent: false)
+                        }
+                        .glassButton()
+                    }
+                    Button {
+                        prompt.save()
+                        saved = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { saved = false }
+                    } label: {
+                        ActionCapsule(text: saved ? "已保存" : "保存", symbol: "checkmark")
+                    }
+                    .glassButton()
+                }
+            }
+
+            PanelCard(title: "生效行为", icon: "bolt") {
+                InfoRow(label: "关闭", value: "原样转发，客户端 system 不变")
+                InfoRow(label: "追加", value: "客户端 system + 换行 + 我们的文本")
+                InfoRow(label: "替换", value: "丢掉客户端 system，只发我们的")
+                GlassDivider()
+                Text("改完立即生效，下一个请求就带上，不需要重启服务。只影响聊天转发，不影响 /v1/models 和健康检查。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            PanelCard(title: "和桌面端怎么对应", icon: "arrow.left.arrow.right") {
+                InfoRow(label: "passthrough", value: "→ 关闭")
+                InfoRow(label: "append", value: "→ 追加")
+                InfoRow(label: "custom + file", value: "→ 替换")
+                GlassDivider()
+                Text("桌面端改完必须重启网关进程；这里不用。两处是独立的，手机端这一份只作用于经这台手机转发的请求。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear {
+            // iOS 15 `TextEditor` paints its own opaque background that no
+            // SwiftUI modifier can reach. Clearing it app-wide is acceptable
+            // here because this is the only text view in the app.
+            UITextView.appearance().backgroundColor = .clear
+        }
+    }
+}
+
 // MARK: - 密钥
 
 /// The API key clients present to this local gateway.
