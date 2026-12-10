@@ -77,6 +77,14 @@ final class GatewayEngine: ObservableObject {
 
     var baseURL: String { "http://127.0.0.1:\(port)/v1" }
 
+    /// Models advertised to clients. Placeholder until upstream wiring lands.
+    static let availableModels: [String] = [
+        "hy4flash-free",
+        "fast-model",
+        "deepseek-v4.1-flash",
+        "glm-5.2"
+    ]
+
     var uptimeText: String {
         guard let start = startedAt else { return "—" }
         let s = Int(Date().timeIntervalSince(start))
