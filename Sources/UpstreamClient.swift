@@ -188,11 +188,11 @@ final class UpstreamClient {
             return "HTTP 200（响应不是 JSON）"
         }
         if let code = (obj["code"] as? NSNumber)?.intValue, code != 0 {
-            return "HTTP 200 · 业务码 \\(code) \\(obj["msg"] as? String ?? "")"
+            return "HTTP 200 · 业务码 \(code) \(obj["msg"] as? String ?? "")"
         }
         let inner = (obj["data"] as? [String: Any]) ?? obj
         if let tasks = inner["tasks"] as? [[String: Any]] {
-            return "HTTP 200 · \\(tasks.count) 个任务"
+            return "HTTP 200 · \(tasks.count) 个任务"
         }
         return "HTTP 200 · 凭据有效"
     }
