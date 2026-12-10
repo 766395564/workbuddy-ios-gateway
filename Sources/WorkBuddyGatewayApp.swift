@@ -6,6 +6,7 @@ struct WorkBuddyGatewayApp: App {
     @StateObject private var upstreamConfig: UpstreamConfig
     @StateObject private var accountStore: AccountStore
     @StateObject private var promptConfig: PromptInjectConfig
+    @StateObject private var sanitizer: RequestSanitizer
     @StateObject private var engine: GatewayEngine
     @StateObject private var keepAlive = KeepAliveAudio()
 
@@ -14,6 +15,7 @@ struct WorkBuddyGatewayApp: App {
         let u = UpstreamConfig()
         let a = AccountStore()
         let p = PromptInjectConfig()
+        let san = RequestSanitizer()
         let e = GatewayEngine(
             port: s.port,
             logLimit: s.logLimit,
@@ -25,11 +27,13 @@ struct WorkBuddyGatewayApp: App {
         e.gatewayKey = s.gatewayKey
         e.requireKey = s.requireKey
         e.promptInject = p
+        e.sanitizer = san
 
         _settings = StateObject(wrappedValue: s)
         _upstreamConfig = StateObject(wrappedValue: u)
         _accountStore = StateObject(wrappedValue: a)
         _promptConfig = StateObject(wrappedValue: p)
+        _sanitizer = StateObject(wrappedValue: san)
         _engine = StateObject(wrappedValue: e)
     }
 
@@ -40,6 +44,7 @@ struct WorkBuddyGatewayApp: App {
                 .environmentObject(upstreamConfig)
                 .environmentObject(accountStore)
                 .environmentObject(promptConfig)
+                .environmentObject(sanitizer)
                 .environmentObject(engine)
                 .preferredColorScheme(settings.themeMode.colorScheme)
         }
