@@ -16,7 +16,7 @@ import Combine
 struct GatewayAccount: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var label: String = ""
-    var baseURL: String = "https://work.trae.cn"
+    var baseURL: String = "https://www.workbuddy.cn"
     var accessToken: String = ""
     var deviceToken: String = ""
     var userId: String = ""
