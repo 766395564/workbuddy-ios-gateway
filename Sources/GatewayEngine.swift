@@ -918,7 +918,7 @@ final class GatewayEngine: ObservableObject {
     /// someone the next morning without holding weeks of history in memory.
     static let logRetentionDays = 2
 
-    private func appendLog(_ line: String) {
+    func appendLog(_ line: String) {
         let stamp = Date()
         logs.append("[\(GatewayEngine.logStampFormatter.string(from: stamp))] \(line)")
         logTimestamps.append(stamp)
