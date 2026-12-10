@@ -152,11 +152,6 @@ struct ModelsPage: View {
     @EnvironmentObject var upstream: UpstreamConfig
     @Environment(\.colorScheme) private var scheme
 
-    @State private var draftMap: [String: String] = [:]
-    @State private var draftDefault: String = ""
-    @State private var editingKey: String? = nil
-    @State private var editingValue: String = ""
-
     private var models: [String] {
         engine.upstreamModels.isEmpty ? GatewayEngine.availableModels : engine.upstreamModels
     }
