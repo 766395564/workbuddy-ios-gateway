@@ -37,6 +37,10 @@ final class GatewayEngine: ObservableObject {
     /// Assigned by the app entry point; nil means "never inject".
     var promptInject: PromptInjectConfig?
 
+    /// Optional outbound body sanitiser, applied after prompt injection so that
+    /// text we ourselves inject is also scrubbed.
+    var sanitizer: RequestSanitizer?
+
     init(port: UInt16, logLimit: Int, upstreamConfig: UpstreamConfig = UpstreamConfig()) {
         self.port = port
         self.appliedPort = port
@@ -101,8 +105,16 @@ final class GatewayEngine: ObservableObject {
         s.chatHandler = { [weak self] model, messages, reply in
             guard let self = self else { return }
             // Prompt shaping happens here, at the boundary between what the
-            // client sent and what reaches the upstream.
-            let shaped = self.promptInject?.apply(to: messages) ?? messages
+            // client sent and what reaches the upstream. Sanitising runs *after*
+            // injection so text we add ourselves is scrubbed too.
+            var shaped = self.promptInject?.apply(to: messages) ?? messages
+            if let san = self.sanitizer, san.enabled {
+                let hits = san.hits(in: shaped)
+                if !hits.isEmpty {
+                    self.appendLog("出站脱敏命中 · \(hits.joined(separator: "、"))")
+                }
+                shaped = san.sanitize(shaped)
+            }
             let started = Date()
             self.runChat(model: model, messages: shaped) { payload in
                 let isError = payload["error"] != nil
