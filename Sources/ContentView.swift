@@ -25,7 +25,7 @@ struct ContentView: View {
             .navigationTitle("WorkBuddy 网关")
             .navigationBarTitleDisplayMode(.inline)
         }
-        ".navigationViewStyle(.stack)
+        .navigationViewStyle(.stack)
         .onAppear {
             if !engine.isRunning { engine.start() }
             if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
@@ -35,7 +35,7 @@ struct ContentView: View {
                 if !engine.isRunning { engine.start() }
                 if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
             }
-        }"
+        }
     }
 
     // MARK: - 概览
