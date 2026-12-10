@@ -192,7 +192,7 @@ final class HTTPServer {
     private static func explain(_ err: NWError) -> String {
         if case .posix(let code) = err {
             switch code {
-            case .EADDRINUSE: return "端口 \(0) 已被占用，请在设置里换一个端口"
+            case .EADDRINUSE: return "端口已被占用，请在设置里换一个端口"
             case .EACCES:     return "没有权限绑定该端口"
             default:          return "网络错误：\(err)"
             }
