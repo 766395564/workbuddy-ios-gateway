@@ -23,6 +23,11 @@ SWIFT_FILES = [
 FILE_INFO   = "BB00000000000000000004"
 FILE_APPEXE = "BB00000000000000000005"
 
+# Asset catalog (app icon). Resources, not Sources — one build file, one
+# file reference, wired into the Resources phase.
+FILE_ASSETS  = "BB00000000000000000012"
+BUILD_ASSETS = "AA00000000000000000012"
+
 GRP_MAIN     = "CC00000000000000000001"
 GRP_SOURCES  = "CC00000000000000000002"
 GRP_PRODUCTS = "CC00000000000000000003"
@@ -66,11 +71,13 @@ pbx = f"""// !$*UTF8*$!
 
 /* Begin PBXBuildFile section */
 {build_files}
+		{BUILD_ASSETS} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {FILE_ASSETS} /* Assets.xcassets */; }};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 {file_refs}
 		{FILE_INFO} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};
+		{FILE_ASSETS} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; }};
 		{FILE_APPEXE} /* WorkBuddyGateway.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; }};
 /* End PBXFileReference section */
 
@@ -98,6 +105,7 @@ pbx = f"""// !$*UTF8*$!
 			children = (
 {source_children}
 				{FILE_INFO} /* Info.plist */,
+				{FILE_ASSETS} /* Assets.xcassets */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -168,6 +176,7 @@ pbx = f"""// !$*UTF8*$!
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				{BUILD_ASSETS} /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -235,6 +244,7 @@ pbx = f"""// !$*UTF8*$!
 		{CFG_TGT_D} /* Debug */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
@@ -257,6 +267,7 @@ pbx = f"""// !$*UTF8*$!
 		{CFG_TGT_R} /* Release */ = {{
 			isa = XCBuildConfiguration;
 			buildSettings = {{
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
