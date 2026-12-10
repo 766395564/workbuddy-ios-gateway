@@ -418,14 +418,14 @@ final class UpstreamClient {
         var v2 = bytes[8..<16].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
 
         var chars = [Character](repeating: "0", count: 16)
-        chars[0] = Character(UnicodeScalar(UInt8(49 + (v1 % 9)))!)
+        chars[0] = Character(UnicodeScalar(UInt8(49 + (v1 % 9))))
         v1 /= 9
         for i in 1..<8 {
-            chars[i] = Character(UnicodeScalar(UInt8(48 + (v1 % 10)))!)
+            chars[i] = Character(UnicodeScalar(UInt8(48 + (v1 % 10))))
             v1 /= 10
         }
         for i in 8..<16 {
-            chars[i] = Character(UnicodeScalar(UInt8(48 + (v2 % 10)))!)
+            chars[i] = Character(UnicodeScalar(UInt8(48 + (v2 % 10))))
             v2 /= 10
         }
         return String(chars)
