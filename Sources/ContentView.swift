@@ -10,37 +10,59 @@ import UIKit
 /// facts now sit under the address card on 概览, and the model list lives on
 /// 上游 where the credentials are. Fewer screens, less sideways navigation.
 enum PanelPage: String, CaseIterable, Identifiable {
-    case overview, accounts, upstream, logs, selfTest, settings
+    case overview, accounts, network, upstream
+    case usage, logs, runtimeLog
+    case points, earn, tasks
+    case models, keys
+    case settings, selfTest
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .overview: return "概览"
-        case .accounts: return "号池"
-        case .upstream: return "上游"
-        case .logs:     return "记录"
-        case .selfTest: return "自检"
-        case .settings: return "设置"
+        case .overview:   return "概览"
+        case .accounts:   return "账号池"
+        case .network:    return "代理与网络"
+        case .upstream:   return "上游配置"
+        case .usage:      return "用量"
+        case .logs:       return "请求记录"
+        case .runtimeLog: return "运行日志"
+        case .points:     return "积分构成"
+        case .earn:       return "积分获取"
+        case .tasks:      return "任务中心"
+        case .models:     return "模型与档位"
+        case .keys:       return "密钥"
+        case .settings:   return "配置"
+        case .selfTest:   return "自检"
         }
     }
 
     var symbol: String {
         switch self {
-        case .overview: return "square.grid.2x2"
-        case .accounts: return "person.2"
-        case .upstream: return "antenna.radiowaves.left.and.right"
-        case .logs:     return "list.bullet.rectangle"
-        case .selfTest: return "checkmark.seal"
-        case .settings: return "slider.horizontal.3"
+        case .overview:   return "square.grid.2x2"
+        case .accounts:   return "person.2"
+        case .network:    return "globe.asia.australia"
+        case .upstream:   return "antenna.radiowaves.left.and.right"
+        case .usage:      return "chart.bar.xaxis"
+        case .logs:       return "arrow.left.arrow.right"
+        case .runtimeLog: return "text.alignleft"
+        case .points:     return "chart.pie"
+        case .earn:       return "plus.circle"
+        case .tasks:      return "list.bullet.clipboard"
+        case .models:     return "square.stack.3d.up"
+        case .keys:       return "key.horizontal"
+        case .settings:   return "slider.horizontal.3"
+        case .selfTest:   return "checkmark.seal"
         }
     }
 
     var group: String {
         switch self {
-        case .overview, .accounts, .upstream: return "连接"
-        case .logs, .selfTest:                return "诊断"
-        case .settings:                       return "系统"
+        case .overview, .accounts, .network, .upstream: return "连接"
+        case .usage, .logs, .runtimeLog:                return "用量"
+        case .points, .earn, .tasks:                    return "积分"
+        case .models, .keys:                            return "模型"
+        case .settings, .selfTest:                      return "系统"
         }
     }
 
@@ -220,6 +242,14 @@ struct ContentView: View {
             pageToken += 1
         }
         closeDrawer()
+        // Account-backed screens refresh on entry. `refreshAccountPanels` keeps
+        // a 60 s cooldown, so flipping between them does not spam the upstream.
+        switch p {
+        case .points, .earn, .tasks, .usage:
+            if upstream.isConfigured { engine.refreshAccountPanels() }
+        default:
+            break
+        }
     }
 
     // MARK: top bar
@@ -312,7 +342,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v0.6.0 · 本地 iOS")
+                Text("v0.7.0 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -413,12 +443,20 @@ struct ContentView: View {
     @ViewBuilder
     private var pageContent: some View {
         switch page {
-        case .overview:  overviewPage
-        case .accounts:  accountsPage
-        case .upstream:  upstreamPage
-        case .logs:      logsPage
-        case .selfTest:  selfTestPage
-        case .settings:  settingsPage
+        case .overview:   overviewPage
+        case .accounts:   accountsPage
+        case .network:    NetworkPage()
+        case .upstream:   upstreamPage
+        case .usage:      UsagePage()
+        case .logs:       logsPage
+        case .runtimeLog: RuntimeLogPage()
+        case .points:     PointsPage()
+        case .earn:       EarnPage()
+        case .tasks:      TasksPage()
+        case .models:     ModelsPage()
+        case .keys:       KeysPage()
+        case .settings:   settingsPage
+        case .selfTest:   selfTestPage
         }
     }
 
@@ -1468,7 +1506,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "0.6.0")
+                keyValue("版本", "0.7.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
