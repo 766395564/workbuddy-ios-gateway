@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 
 // MARK: - pages
@@ -69,6 +69,22 @@ struct ContentView: View {
         return min(272, max(232, w * 0.76))
     }
 
+    /// The drawer ignores the vertical safe area so its background covers the
+    /// status bar / Dynamic Island; content still needs to start below them.
+    private var topInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes
+        guard let win = scenes.compactMap({ $0 as? UIWindowScene }).first?.windows.first else {
+            return 47
+        }
+        return max(win.safeAreaInsets.top, 20)
+    }
+
+    private var bottomInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes
+        guard let win = scenes.compactMap({ $0 as? UIWindowScene }).first?.windows.first else { return 20 }
+        return max(win.safeAreaInsets.bottom, 8)
+    }
+
     var body: some View {
         ZStack(alignment: .leading) {
             // main column
@@ -115,6 +131,7 @@ struct ContentView: View {
             if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
         }
         .onChange(of: scenePhase) { phase in
+            settings.save()
             if phase == .active {
                 if !engine.isRunning { engine.start() }
                 if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
@@ -188,12 +205,12 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v0.3.0 · 本地 iOS")
+                Text("v0.3.1 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
             .padding(.horizontal, 22)
-            .padding(.top, 18)
+            .padding(.top, topInset + 10)
             .padding(.bottom, 14)
 
             ScrollView {
@@ -227,7 +244,8 @@ struct ContentView: View {
                 Spacer()
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            .padding(.bottom, bottomInset + 10)
         }
         .frame(maxHeight: .infinity)
         .background(Theme.background(scheme))
@@ -342,7 +360,7 @@ struct ContentView: View {
                     Divider().background(Theme.border(scheme))
                     Text("局域网").font(.system(size: 11)).foregroundColor(Theme.muted(scheme))
                     ForEach(engine.lanAddresses, id: \.self) { ip in
-                        Text("http://\(ip):\(engine.port)/v1")
+                        Text(verbatim: "http://\(ip):\(engine.port)/v1")
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(Theme.foreground(scheme))
                             .textSelection(.enabled)
@@ -583,7 +601,7 @@ struct ContentView: View {
             PanelCard {
                 Text("关于").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.foreground(scheme))
                 Divider().background(Theme.border(scheme))
-                keyValue("版本", "0.3.0")
+                keyValue("版本", "0.3.1")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
             }
