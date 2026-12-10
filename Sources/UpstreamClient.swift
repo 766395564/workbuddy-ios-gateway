@@ -95,7 +95,7 @@ final class UpstreamClient {
             "X-Agent-Intent": "craft",
             "X-Agent-Type": "main",
             "X-Agent-Runtime": "local-agent",
-            "X-Agent-Purpose": "chat",
+            "X-Agent-Purpose": "conversation",
 
             // Opt out of using this conversation for model training; the
             // official desktop sends true by default.
