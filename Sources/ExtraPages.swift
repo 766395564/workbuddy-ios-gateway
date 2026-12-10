@@ -1233,15 +1233,81 @@ struct NetworkPage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelCard(title: "本机地址", icon: "wifi.router") {
-                InfoRow(label: "回环", value: engine.baseURL, mono: true)
-                if let first = lanAddresses.first {
-                    InfoRow(label: "局域网", value: "http://\(first):\(engine.appliedPort)/v1", mono: true)
-                } else {
-                    InfoRow(label: "局域网", value: "未检测到（未连 WiFi？）")
+            PanelCard(
+                title: "本机地址",
+                subtitle: "不同来源用不同地址，别混着填",
+                icon: "wifi.router"
+            ) {
+                InfoRow(label: "回环（本机）", value: engine.baseURL, mono: true)
+
+                ForEach(Array(lanAddresses.enumerated()), id: \.offset) { _, ip in
+                    InfoRow(label: "局域网", value: "http://\(ip):\(engine.appliedPort)/v1", mono: true)
                 }
+
+                ForEach(Array(engine.tailscaleAddresses.enumerated()), id: \.offset) { _, ip in
+                    InfoRow(label: "Tailscale", value: "http://\(ip):\(engine.appliedPort)/v1", mono: true)
+                }
+
+                if lanAddresses.isEmpty && engine.tailscaleAddresses.isEmpty {
+                    Text("只检测到回环地址：没连 WiFi，也没开 Tailscale。这种状态下只有本机上的 App 能访问。")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                GlassDivider()
+
                 InfoRow(label: "监听端口", value: "\(engine.appliedPort)")
                 InfoRow(label: "状态", value: engine.isRunning ? "运行中" : "已停止")
+            }
+
+            PanelCard(
+                title: "可达性自检",
+                subtitle: "从每个地址请求一次 /healthz，判断权限到底通没通",
+                icon: "checkmark.shield"
+            ) {
+                if engine.reachability.isEmpty {
+                    Text("还没测过。回环一定能通；如果局域网那条失败而回环成功，说明「本地网络」权限被拒了——这时系统不会弹窗，只会静默失败。")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Array(engine.reachability.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle()
+                                .fill(row["ok"] == "1" ? Theme.success : Theme.danger)
+                                .frame(width: 6, height: 6)
+                                .padding(.top, 4)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(row["kind"] ?? "—")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(Theme.foreground(scheme))
+                                    Text(row["ip"] ?? "")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(Theme.muted(scheme))
+                                }
+                                Text(row["detail"] ?? "")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(Theme.muted(scheme))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        GlassDivider()
+                    }
+                }
+
+                Button {
+                    engine.checkReachability()
+                } label: {
+                    ActionCapsule(
+                        text: engine.reachabilityBusy ? "检测中…" : "开始自检",
+                        symbol: "bolt.horizontal.circle"
+                    )
+                }
+                .glassButton()
+                .disabled(engine.reachabilityBusy || !engine.isRunning)
             }
 
             PanelCard(title: "上游连通性", subtitle: "逐个端点探测，定位是哪一层拦住了", icon: "antenna.radiowaves.left.and.right") {
