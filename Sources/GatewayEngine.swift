@@ -449,6 +449,10 @@ final class GatewayEngine: ObservableObject {
 
     /// Rolling counters for the 用量 screen. Local only: these are the requests
     /// this phone actually served, not the upstream account's billing numbers.
+    ///
+    /// Kept both as a lifetime total and as per-day buckets, because "how much
+    /// today" is the question people actually ask. Day buckets are cheap
+    /// (< 1 KB per active day) and avoid storing every individual request.
     struct UsageStats {
         var requests = 0
         var successes = 0
@@ -459,6 +463,28 @@ final class GatewayEngine: ObservableObject {
         var promptTokens = 0
         var completionTokens = 0
         var charCount = 0
+
+        /// Keyed by `yyyy-MM-dd` in the device's calendar.
+        var byDay: [String: DayBucket] = [:]
+
+        struct DayBucket {
+            var requests = 0
+            var successes = 0
+            var failures = 0
+            var byModel: [String: Int] = [:]
+            var totalLatency: Double = 0
+            var promptTokens = 0
+            var completionTokens = 0
+            var charCount = 0
+        }
+
+        static func dayKey(_ date: Date = Date()) -> String {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd"
+            f.calendar = Calendar(identifier: .gregorian)
+            f.locale = Locale(identifier: "en_US_POSIX")
+            return f.string(from: date)
+        }
 
         var avgLatency: Double {
             requests > 0 ? totalLatency / Double(requests) : 0
@@ -478,6 +504,45 @@ final class GatewayEngine: ObservableObject {
             charCount += chars
             self.promptTokens += promptTokens
             self.completionTokens += completionTokens
+
+            let key = UsageStats.dayKey()
+            var b = byDay[key] ?? DayBucket()
+            b.requests += 1
+            if ok { b.successes += 1 } else { b.failures += 1 }
+            b.byModel[model, default: 0] += 1
+            b.totalLatency += latency
+            b.promptTokens += promptTokens
+            b.completionTokens += completionTokens
+            b.charCount += chars
+            byDay[key] = b
+        }
+
+        /// Aggregates the last `days` buckets (nil = everything).
+        ///
+        /// Returns a plain `UsageStats` whose `byDay` is empty, so callers can
+        /// render it with the same code path as the lifetime view.
+        func window(days: Int?) -> UsageStats {
+            guard let days = days else { return self }
+
+            let cal = Calendar(identifier: .gregorian)
+            let today = cal.startOfDay(for: Date())
+            guard let from = cal.date(byAdding: .day, value: -(days - 1), to: today) else { return self }
+            let fromKey = UsageStats.dayKey(from)
+
+            var out = UsageStats()
+            for (key, b) in byDay where key >= fromKey {
+                out.requests += b.requests
+                out.successes += b.successes
+                out.failures += b.failures
+                out.totalLatency += b.totalLatency
+                out.promptTokens += b.promptTokens
+                out.completionTokens += b.completionTokens
+                out.charCount += b.charCount
+                for (m, c) in b.byModel {
+                    out.byModel[m, default: 0] += c
+                }
+            }
+            return out
         }
 
         mutating func reset() { self = UsageStats() }
@@ -615,7 +680,14 @@ final class GatewayEngine: ObservableObject {
 
 
     private func openAIModelList() -> [[String: Any]] {
-        let ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
+        var ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
+        // Hidden models drop out of discovery only. Naming one explicitly still
+        // works — a block here would show up as a confusing error inside an
+        // editor that already knows the id.
+        let hidden = Set(upstreamConfig.hiddenModels)
+        if !hidden.isEmpty {
+            ids = ids.filter { !hidden.contains($0) }
+        }
         return GatewayEngine.modelListJSON(ids)
     }
 
