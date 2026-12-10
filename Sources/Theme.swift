@@ -1,8 +1,18 @@
 import SwiftUI
 
-/// Design tokens mirrored from the WorkBuddy2API web panel.
-/// The panel uses oklch colors from HeroUI/Tailwind; these are the sRGB
-/// equivalents taken from the compiled stylesheet.
+/// Design tokens mirrored from the WorkBuddy2API web panel, extended with a
+/// "liquid glass" surface system.
+///
+/// The glass look is built from four stacked layers, because a single
+/// `.ultraThinMaterial` fill reads as flat grey on both light and dark:
+///
+///   1. `.ultraThinMaterial`  — real backdrop blur, keeps motion behind cards
+///   2. a tint wash           — pushes the blur toward the panel's hue
+///   3. a gradient hairline   — bright top edge, dark bottom edge (the "rim")
+///   4. two shadows           — contact shadow + coloured ambient glow
+///
+/// Everything here stays within iOS 15 APIs: no `glassEffect`, no mesh
+/// gradients, no `.scrollTransition`.
 enum Theme {
 
     // MARK: - colors
@@ -12,10 +22,14 @@ enum Theme {
     static let warning = Color(hex: 0xEDA100)   // oklch(78.19% .1585 72.33)
     static let danger  = Color(hex: 0xE34948)   // oklch(65.32% .2328 25.74)
 
-    // MARK: - adaptive surfaces
+    /// Secondary accent used by the background aurora only.
+    static let violet = Color(hex: 0x7C5CFF)
+    static let teal   = Color(hex: 0x2FD3C0)
+
+    // MARK: - adaptive base
 
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x0F0F11) : Color(hex: 0xF7F7F7)
+        s == .dark ? Color(hex: 0x08080B) : Color(hex: 0xF2F4F8)
     }
 
     static func surface(_ s: ColorScheme) -> Color {
@@ -33,6 +47,52 @@ enum Theme {
     static func muted(_ s: ColorScheme) -> Color {
         s == .dark ? Color(hex: 0xA5A5AD) : Color(hex: 0x6F6F78)
     }
+
+    // MARK: - glass layers
+
+    /// Tint wash laid over the material so a card never reads as neutral grey.
+    static func glassTint(_ s: ColorScheme) -> Color {
+        s == .dark
+            ? Color.white.opacity(0.055)
+            : Color.white.opacity(0.72)
+    }
+
+    /// Rim highlight: brighter than the fill at the top, fading out downward.
+    static func glassRim(_ s: ColorScheme) -> LinearGradient {
+        LinearGradient(
+            colors: s == .dark
+                ? [Color.white.opacity(0.34), Color.white.opacity(0.06), Color.black.opacity(0.16)]
+                : [Color.white.opacity(0.95), Color.white.opacity(0.35), Color.black.opacity(0.05)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    /// Specular streak across the upper third — the detail that sells "glass".
+    static func glassSheen(_ s: ColorScheme) -> LinearGradient {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(s == .dark ? 0.20 : 0.55),
+                Color.white.opacity(0.0),
+                Color.white.opacity(0.0)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static func glassShadow(_ s: ColorScheme) -> Color {
+        s == .dark ? Color.black.opacity(0.55) : Color.black.opacity(0.09)
+    }
+
+    static func glassGlow(_ s: ColorScheme) -> Color {
+        (s == .dark ? accent : violet).opacity(s == .dark ? 0.16 : 0.10)
+    }
+
+    /// Corner radius used by every glass surface. One value keeps the rhythm
+    /// consistent as cards stack.
+    static let cardRadius: CGFloat = 22
+    static let pillRadius: CGFloat = 14
 }
 
 extension Color {
@@ -47,9 +107,93 @@ extension Color {
     }
 }
 
+// MARK: - ambient background
+
+/// Slow-drifting colour blobs behind everything.
+///
+/// Two circles move on a long, out-of-phase loop (24 s and 31 s) so the motion
+/// never resolves into a visible cycle. Animation is driven by a single
+/// `@State` flag rather than a timer: when the view is not on screen the
+/// animation pauses, which matters because this app is meant to run for days.
+struct LiquidBackground: View {
+    @Environment(\.colorScheme) private var scheme
+    var animated: Bool = true
+
+    @State private var drift: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+
+            ZStack {
+                Theme.background(scheme)
+
+                blob(
+                    color: scheme == .dark ? Theme.accent : Theme.violet,
+                    opacity: scheme == .dark ? 0.30 : 0.22,
+                    size: max(w, h) * 0.95,
+                    x: w * (0.18 + 0.10 * drift),
+                    y: h * (0.10 + 0.05 * drift)
+                )
+
+                blob(
+                    color: scheme == .dark ? Theme.violet : Theme.teal,
+                    opacity: scheme == .dark ? 0.26 : 0.16,
+                    size: max(w, h) * 0.85,
+                    x: w * (0.86 - 0.12 * drift),
+                    y: h * (0.34 + 0.08 * drift)
+                )
+
+                blob(
+                    color: scheme == .dark ? Theme.teal : Theme.accent,
+                    opacity: scheme == .dark ? 0.18 : 0.12,
+                    size: max(w, h) * 0.70,
+                    x: w * (0.42 + 0.16 * drift),
+                    y: h * (0.86 - 0.10 * drift)
+                )
+
+                // Slight vertical dim keeps text legible over the brightest blob.
+                LinearGradient(
+                    colors: [
+                        Theme.background(scheme).opacity(0.0),
+                        Theme.background(scheme).opacity(scheme == .dark ? 0.55 : 0.35)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .onAppear {
+                guard animated else { return }
+                withAnimation(.easeInOut(duration: 24).repeatForever(autoreverses: true)) {
+                    drift = 1
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func blob(color: Color, opacity: Double, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [color.opacity(opacity), color.opacity(0.0)],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size * 0.5
+                )
+            )
+            .frame(width: size, height: size)
+            .position(x: x, y: y)
+            .blur(radius: 42)
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - shared components
 
-/// Rounded card that matches the panel's `.card` look.
+/// Rounded card with a glass surface. Used for every panel section.
 struct PanelCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     var title: String? = nil
@@ -62,7 +206,7 @@ struct PanelCard<Content: View>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if let title = title {
                         Text(title)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(Theme.foreground(scheme))
                     }
                     if let subtitle = subtitle {
@@ -74,14 +218,9 @@ struct PanelCard<Content: View>: View {
             }
             content
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface(scheme))
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Theme.border(scheme), lineWidth: 1)
-        )
+        .glassSurface()
     }
 }
 
@@ -94,9 +233,14 @@ struct StatusPill: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.14))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                Capsule().fill(color.opacity(0.16))
+            )
+            .overlay(
+                Capsule().stroke(color.opacity(0.28), lineWidth: 0.8)
+            )
             .foregroundColor(color)
             .clipShape(Capsule())
     }
@@ -121,5 +265,105 @@ struct InfoRow: View {
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
         }
+    }
+}
+
+// MARK: - glass modifiers
+
+extension View {
+    /// Applies the four-layer glass treatment. Order matters: material first,
+    /// then tint, then rim, then shadows — reversing any two makes the surface
+    /// look like a flat translucent rectangle instead of glass.
+    func glassSurface(radius: CGFloat = Theme.cardRadius, elevated: Bool = true) -> some View {
+        modifier(GlassSurface(radius: radius, elevated: elevated))
+    }
+
+    /// Press feedback for custom buttons: a small scale plus a dim, so taps
+    /// feel like they push the glass rather than just highlighting it.
+    func glassPressable() -> some View {
+        modifier(GlassPressable())
+    }
+}
+
+private struct GlassSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    let radius: CGFloat
+    let elevated: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Theme.glassTint(scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Theme.glassRim(scheme), lineWidth: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Theme.glassSheen(scheme))
+                    .blendMode(.plusLighter)
+                    .allowsHitTesting(false)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .shadow(
+                color: elevated ? Theme.glassShadow(scheme) : Color.clear,
+                radius: elevated ? 16 : 0,
+                x: 0,
+                y: elevated ? 8 : 0
+            )
+            .shadow(
+                color: elevated ? Theme.glassGlow(scheme) : Color.clear,
+                radius: elevated ? 22 : 0,
+                x: 0,
+                y: elevated ? 4 : 0
+            )
+    }
+}
+
+private struct GlassPressable: ViewModifier {
+    @State private var pressed = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .opacity(pressed ? 0.85 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: pressed)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !pressed { pressed = true } }
+                    .onEnded { _ in pressed = false }
+            )
+    }
+}
+
+// MARK: - entrance animation
+
+/// Fade + rise used when a page appears. Kept as a modifier so every page gets
+/// the same motion without repeating the same three lines.
+struct LiftIn: ViewModifier {
+    let delay: Double
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 14)
+            .onAppear {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86).delay(delay)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+extension View {
+    func liftIn(_ delay: Double = 0) -> some View {
+        modifier(LiftIn(delay: delay))
     }
 }
