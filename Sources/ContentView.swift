@@ -357,7 +357,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.4.2 · 本地 iOS")
+                Text("v1.5.0 · 本地 iOS")
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -1694,6 +1694,54 @@ struct ContentView: View {
                 Text("保留最近 \(engine.logLimit) 条 · 改动立即裁剪，无需重启")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
+
+                GlassDivider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("请求超时（秒）")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.muted(scheme))
+                        Text("普通上游调用，10–600")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.faint(scheme))
+                    }
+                    Spacer()
+                    TextField("秒", value: Binding(
+                        get: { Int(upstream.requestTimeout) },
+                        set: { v in
+                            upstream.requestTimeout = Double(max(10, min(600, v)))
+                            upstream.save()
+                        }
+                    ), format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 13, design: .monospaced))
+                    .frame(width: 84)
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("流超时（秒）")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.muted(scheme))
+                        Text("一轮完整对话，30–900")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.faint(scheme))
+                    }
+                    Spacer()
+                    TextField("秒", value: Binding(
+                        get: { Int(upstream.streamTimeout) },
+                        set: { v in
+                            upstream.streamTimeout = Double(max(30, min(900, v)))
+                            upstream.save()
+                        }
+                    ), format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 13, design: .monospaced))
+                    .frame(width: 84)
+                }
             }
 
             PanelCard {
@@ -1776,7 +1824,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.4.2")
+                keyValue("版本", "1.5.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
