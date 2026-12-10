@@ -899,15 +899,59 @@ final class GatewayEngine: ObservableObject {
 
     // MARK: - logging
 
+    /// Parallel to `logs`: the wall-clock time each line was written.
+    ///
+    /// Kept beside the strings rather than embedded in them because retention is
+    /// a time question ("older than two days"), and parsing a timestamp back out
+    /// of formatted text breaks across midnight and year boundaries.
+    private var logTimestamps: [Date] = []
+
+    private static let logStampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm:ss"
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    /// How long a log line survives. Two days is enough to paste a failure to
+    /// someone the next morning without holding weeks of history in memory.
+    static let logRetentionDays = 2
+
     private func appendLog(_ line: String) {
-        logs.append(line)
+        let stamp = Date()
+        logs.append("[\(GatewayEngine.logStampFormatter.string(from: stamp))] \(line)")
+        logTimestamps.append(stamp)
+
         if logs.count > logLimit {
             logs.removeFirst(logs.count - logLimit)
+            logTimestamps.removeFirst(logTimestamps.count - logLimit)
         }
+        pruneExpiredLogs()
     }
+
+    /// Drops lines older than `logRetentionDays`. Cheap because the array is
+    /// already in time order: one scan for the first fresh index.
+    private func pruneExpiredLogs() {
+        guard let cutoff = Calendar.current.date(
+            byAdding: .day,
+            value: -GatewayEngine.logRetentionDays,
+            to: Date()
+        ) else { return }
+
+        let firstFresh = logTimestamps.firstIndex { $0 >= cutoff } ?? logTimestamps.count
+        guard firstFresh > 0 else { return }
+
+        logs.removeFirst(firstFresh)
+        logTimestamps.removeFirst(firstFresh)
+    }
+
+    /// Oldest line still held, for the UI to state the real window.
+    var logWindowStart: Date? { logTimestamps.first }
 
     func clearLogs() {
         logs.removeAll()
+        logTimestamps.removeAll()
         requestCount = 0
     }
 }
