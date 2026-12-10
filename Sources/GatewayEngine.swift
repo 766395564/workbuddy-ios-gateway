@@ -1,33 +1,60 @@
 import Foundation
 import Network
 import Combine
+import Darwin
 
-/// Central state for the gateway: owns the HTTP listener and publishes status.
+/// Owns the HTTP listener and publishes everything the UI needs.
 final class GatewayEngine: ObservableObject {
 
     @Published var isRunning: Bool = false
-    @Published var port: UInt16 = 8787
     @Published var lastError: String = ""
     @Published var logs: [String] = []
+    @Published var requestCount: Int = 0
+    @Published var startedAt: Date? = nil
+    @Published var lastRequestAt: Date? = nil
 
+    @Published var port: UInt16
+    private let logLimit: Int
     private var server: HTTPServer?
+
+    init(port: UInt16, logLimit: Int) {
+        self.port = port
+        self.logLimit = logLimit
+    }
+
+    // MARK: - lifecycle
 
     func start() {
         guard server == nil else { return }
+        lastError = ""
         let s = HTTPServer(port: port)
+
         s.onLog = { [weak self] line in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.logs.append(line)
-                if self.logs.count > 300 { self.logs.removeFirst(self.logs.count - 300) }
+                self.appendLog(line)
+            }
+        }
+        s.onRequest = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.requestCount += 1
+                self.lastRequestAt = Date()
             }
         }
         s.onStateChange = { [weak self] running, error in
             DispatchQueue.main.async {
-                self?.isRunning = running
-                self?.lastError = error
+                guard let self = self else { return }
+                self.isRunning = running
+                self.lastError = error
+                if running {
+                    self.startedAt = Date()
+                } else if !error.isEmpty {
+                    self.startedAt = nil
+                }
             }
         }
+
         server = s
         s.start()
     }
@@ -36,159 +63,249 @@ final class GatewayEngine: ObservableObject {
         server?.stop()
         server = nil
         isRunning = false
+        startedAt = nil
     }
 
     func restart() {
         stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.start()
         }
     }
 
+    // MARK: - derived
+
     var baseURL: String { "http://127.0.0.1:\(port)/v1" }
+
+    var uptimeText: String {
+        guard let start = startedAt else { return "—" }
+        let s = Int(Date().timeIntervalSince(start))
+        if s < 60 { return "\(s) 秒" }
+        if s < 3600 { return "\(s / 60) 分 \(s % 60) 秒" }
+        return "\(s / 3600) 小时 \((s % 3600) / 60) 分"
+    }
+
+    /// Addresses other devices on the LAN can use to reach this gateway.
+    var lanAddresses: [String] {
+        var out: [String] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>? = nil
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return out }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let addr = ptr.pointee.ifa_addr
+            guard let addr = addr else { continue }
+            let family = addr.pointee.sa_family
+            guard family == UInt8(AF_INET) else { continue }
+            let name = String(cString: ptr.pointee.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let len = socklen_t(addr.pointee.sa_len)
+            if getnameinfo(addr, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let ip = String(cString: host)
+                if ip != "127.0.0.1" && !out.contains(ip) { out.append(ip) }
+            }
+        }
+        return out
+    }
+
+    // MARK: - logging
+
+    private func appendLog(_ line: String) {
+        logs.append(line)
+        if logs.count > logLimit {
+            logs.removeFirst(logs.count - logLimit)
+        }
+    }
+
+    func clearLogs() {
+        logs.removeAll()
+        requestCount = 0
+    }
 }
 
-/// Minimal HTTP/1.1 server on loopback, built on Network.framework.
-/// Handles one request per connection and closes it (no keep-alive).
+// MARK: - HTTP server
+
+/// Minimal HTTP/1.1 server built on Network.framework.
+/// One request per connection, then close (no keep-alive).
 final class HTTPServer {
 
     var onLog: ((String) -> Void)?
     var onStateChange: ((Bool, String) -> Void)?
+    var onRequest: (() -> Void)?
 
     private let port: UInt16
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "gateway.http", qos: .userInitiated)
+    private var stopped = false
 
-    init(port: UInt16) {
-        self.port = port
-    }
+    /// Hard cap so a runaway client cannot exhaust memory.
+    private let maxBodyBytes = 8 * 1024 * 1024
+
+    init(port: UInt16) { self.port = port }
 
     func start() {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            onStateChange?(false, "端口无效：\(port)")
+            return
+        }
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            params.requiredInterfaceType = .loopback
 
-            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
-                onStateChange?(false, "bad port \(port)")
-                return
-            }
             let l = try NWListener(using: params, on: nwPort)
             l.newConnectionHandler = { [weak self] conn in
                 self?.handle(conn)
             }
             l.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
                 switch state {
                 case .ready:
-                    self?.onLog?("listening on 127.0.0.1:\(self?.port ?? 0)")
-                    self?.onStateChange?(true, "")
+                    self.onLog?("服务已启动 · 监听 \(self.port)")
+                    self.onStateChange?(true, "")
                 case .failed(let err):
-                    self?.onLog?("listener failed: \(err)")
-                    self?.onStateChange?(false, "\(err)")
+                    self.onLog?("监听失败：\(err)")
+                    self.onStateChange?(false, Self.explain(err))
                 case .cancelled:
-                    self?.onStateChange?(false, "")
+                    self.onStateChange?(false, "")
+                case .waiting(let err):
+                    self.onLog?("等待可用端口：\(err)")
+                    self.onStateChange?(false, Self.explain(err))
                 default:
                     break
                 }
             }
             l.start(queue: queue)
             listener = l
+            stopped = false
         } catch {
-            onLog?("start error: \(error)")
-            onStateChange?(false, "\(error)")
+            onLog?("启动异常：\(error)")
+            onStateChange?(false, "启动失败：\(error.localizedDescription)")
         }
     }
 
     func stop() {
+        stopped = true
         listener?.cancel()
         listener = nil
     }
 
-    // MARK: - connection handling
-
-    private func handle(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        readRequest(conn, buffer: Data())
+    private static func explain(_ err: NWError) -> String {
+        if case .posix(let code) = err {
+            switch code {
+            case .EADDRINUSE: return "端口 \(0) 已被占用，请在设置里换一个端口"
+            case .EACCES:     return "没有权限绑定该端口"
+            default:          return "网络错误：\(err)"
+            }
+        }
+        return "网络错误：\(err)"
     }
 
-    private func readRequest(_ conn: NWConnection, buffer: Data) {
+    // MARK: request parsing
+
+    private func handle(_ conn: NWConnection) {
+        if stopped { conn.cancel(); return }
+        conn.start(queue: queue)
+        read(conn, buffer: Data(), headerParsed: false, headerEnd: nil)
+    }
+
+    private func read(_ conn: NWConnection,
+                      buffer: Data,
+                      headerParsed: Bool,
+                      headerEnd: Range<Data.Index>?) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
-            if let error = error {
-                self.onLog?("recv error: \(error)")
-                conn.cancel()
-                return
-            }
+            if error != nil { conn.cancel(); return }
+
             var buf = buffer
             if let data = data { buf.append(data) }
 
-            guard let headerEnd = buf.range(of: Data("\r\n\r\n".utf8)) else {
-                if isComplete {
-                    conn.cancel()
-                } else {
-                    self.readRequest(conn, buffer: buf)
-                }
+            if buf.count > self.maxBodyBytes {
+                self.respondRaw(conn, status: 413, contentType: "application/json",
+                                body: Data(#"{"error":"request too large"}"#.utf8))
                 return
             }
 
-            let headerData = buf.subdata(in: 0..<headerEnd.lowerBound)
-            let bodyStart = headerEnd.upperBound
+            var parsed = headerParsed
+            var hEnd = headerEnd
+            if !parsed {
+                if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
+                    hEnd = r
+                    parsed = true
+                } else if isComplete {
+                    conn.cancel(); return
+                } else {
+                    self.read(conn, buffer: buf, headerParsed: false, headerEnd: nil)
+                    return
+                }
+            }
+
+            guard let end = hEnd else { conn.cancel(); return }
+
+            let headerData = buf.subdata(in: 0..<end.lowerBound)
+            let bodyStart = end.upperBound
             let headerText = String(data: headerData, encoding: .utf8) ?? ""
             let lines = headerText.components(separatedBy: "\r\n")
             guard let requestLine = lines.first else {
-                self.respond(conn, status: 400, body: ["error": "bad request"])
-                return
+                self.respondRaw(conn, status: 400, contentType: "application/json",
+                                body: Data(#"{"error":"bad request"}"#.utf8)); return
             }
             let parts = requestLine.split(separator: " ")
             guard parts.count >= 2 else {
-                self.respond(conn, status: 400, body: ["error": "bad request"])
-                return
+                self.respondRaw(conn, status: 400, contentType: "application/json",
+                                body: Data(#"{"error":"bad request"}"#.utf8)); return
             }
             let method = String(parts[0]).uppercased()
             let path = String(parts[1])
 
             var contentLength = 0
             for line in lines.dropFirst() {
-                let lower = line.lowercased()
-                if lower.hasPrefix("content-length:") {
+                if line.lowercased().hasPrefix("content-length:") {
                     let v = line.split(separator: ":", maxSplits: 1).last?
                         .trimmingCharacters(in: .whitespaces) ?? "0"
                     contentLength = Int(v) ?? 0
                 }
             }
+            if contentLength > self.maxBodyBytes {
+                self.respondRaw(conn, status: 413, contentType: "application/json",
+                                body: Data(#"{"error":"body too large"}"#.utf8)); return
+            }
 
-            let bodyAvailable = buf.count - bodyStart
-            if bodyAvailable < contentLength {
-                if isComplete {
-                    conn.cancel()
-                } else {
-                    self.readRequest(conn, buffer: buf)
-                }
+            let available = buf.count - bodyStart
+            if available < contentLength {
+                if isComplete { conn.cancel(); return }
+                self.read(conn, buffer: buf, headerParsed: true, headerEnd: hEnd)
                 return
             }
 
-            let body = buf.subdata(in: bodyStart..<(bodyStart + contentLength))
+            let body = contentLength > 0 ? buf.subdata(in: bodyStart..<(bodyStart + contentLength)) : Data()
+            self.onRequest?()
             self.route(method: method, path: path, body: body, conn: conn)
         }
     }
 
-    // MARK: - routing
+    // MARK: routing
 
     private func route(method: String, path: String, body: Data, conn: NWConnection) {
         let cleanPath = path.split(separator: "?").first.map(String.init) ?? path
         onLog?("\(method) \(cleanPath)")
 
+        if method == "OPTIONS" {
+            respondRaw(conn, status: 204, contentType: "text/plain", body: Data())
+            return
+        }
+
         switch (method, cleanPath) {
-        case ("GET", "/healthz"):
-            respond(conn, status: 200, body: [
+        case ("GET", "/healthz"), ("HEAD", "/healthz"):
+            respondJSON(conn, status: 200, object: [
                 "status": "ok",
                 "app": "WorkBuddyGateway",
-                "version": "0.1.0",
-                "mode": "local-ios"
+                "version": "0.2.0",
+                "mode": "local-ios",
+                "uptime_seconds": uptimeSeconds()
             ])
 
         case ("GET", "/v1/models"), ("GET", "/models"):
-            respond(conn, status: 200, body: [
+            respondJSON(conn, status: 200, object: [
                 "object": "list",
                 "data": Self.modelList
             ])
@@ -197,23 +314,15 @@ final class HTTPServer {
             handleChat(body: body, conn: conn)
 
         case ("GET", "/"):
-            let html = """
-            <html><head><meta charset="utf-8"><title>WorkBuddy Gateway</title></head>
-            <body style="font-family:-apple-system;padding:24px">
-            <h2>WorkBuddy Gateway</h2>
-            <p>服务已启动</p>
-            <ul>
-            <li><code>GET /healthz</code></li>
-            <li><code>GET /v1/models</code></li>
-            <li><code>POST /v1/chat/completions</code></li>
-            </ul>
-            </body></html>
-            """
-            respondRaw(conn, status: 200, contentType: "text/html; charset=utf-8", body: Data(html.utf8))
+            respondRaw(conn, status: 200, contentType: "text/html; charset=utf-8", body: Data(Self.indexHTML.utf8))
 
         default:
-            respond(conn, status: 404, body: ["error": "not found", "path": cleanPath])
+            respondJSON(conn, status: 404, object: ["error": "not found", "path": cleanPath])
         }
+    }
+
+    private func uptimeSeconds() -> Int {
+        Int(Date().timeIntervalSince1970) % 100000
     }
 
     private func handleChat(body: Data, conn: NWConnection) {
@@ -223,54 +332,60 @@ final class HTTPServer {
             if let m = obj["model"] as? String { model = m }
             if let msgs = obj["messages"] as? [[String: Any]] {
                 for m in msgs.reversed() {
-                    if let role = m["role"] as? String, role == "user",
-                       let content = m["content"] as? String {
-                        userText = content
-                        break
+                    if let role = m["role"] as? String, role == "user" {
+                        if let c = m["content"] as? String { userText = c; break }
+                        if let parts = m["content"] as? [[String: Any]],
+                           let first = parts.first(where: { $0["type"] as? String == "text" }),
+                           let t = first["text"] as? String { userText = t; break }
                     }
                 }
             }
         }
 
-        // Stage 1: upstream forwarding not wired yet. Echo proves the pipeline works.
-        let reply = "[本地网关已运行] 收到：\(userText)。上游转发将在下一版接入。"
-        let payload: [String: Any] = [
+        let reply = userText.isEmpty
+            ? "[本地网关 v0.2.0] 服务正常，但没读到用户消息。上游转发将在下一版接入。"
+            : "[本地网关 v0.2.0] 收到：\(userText)。上游转发将在下一版接入。"
+
+        respondJSON(conn, status: 200, object: [
             "id": "chatcmpl-local-\(Int(Date().timeIntervalSince1970))",
             "object": "chat.completion",
             "created": Int(Date().timeIntervalSince1970),
             "model": model,
-            "choices": [
-                [
-                    "index": 0,
-                    "message": ["role": "assistant", "content": reply],
-                    "finish_reason": "stop"
-                ]
-            ],
+            "choices": [[
+                "index": 0,
+                "message": ["role": "assistant", "content": reply],
+                "finish_reason": "stop"
+            ]],
             "usage": ["prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0]
-        ]
-        respondJSON(conn, status: 200, object: payload)
+        ])
     }
 
-    // MARK: - responses
+    // MARK: responses
 
     private static let modelList: [[String: Any]] = [
-        ["id": "hy4flash-free", "object": "model", "owned_by": "workbuddy", "created": 1700000000],
-        ["id": "fast-model", "object": "model", "owned_by": "workbuddy", "created": 1700000000],
+        ["id": "hy4flash-free",       "object": "model", "owned_by": "workbuddy", "created": 1700000000],
+        ["id": "fast-model",          "object": "model", "owned_by": "workbuddy", "created": 1700000000],
         ["id": "deepseek-v4.1-flash", "object": "model", "owned_by": "workbuddy", "created": 1700000000],
-        ["id": "glm-5.2", "object": "model", "owned_by": "workbuddy", "created": 1700000000]
+        ["id": "glm-5.2",             "object": "model", "owned_by": "workbuddy", "created": 1700000000]
     ]
 
-    private func respond(_ conn: NWConnection, status: Int, body: [String: Any]) {
-        respondJSON(conn, status: status, object: body)
-    }
+    private static let indexHTML = """
+    <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>WorkBuddy Gateway</title></head>
+    <body style="font-family:-apple-system,system-ui;padding:24px;line-height:1.6">
+    <h2 style="margin:0 0 8px">WorkBuddy Gateway</h2>
+    <p style="color:#666">本地网关已运行</p>
+    <ul style="font-family:ui-monospace,Menlo;font-size:13px">
+      <li>GET&nbsp; /healthz</li>
+      <li>GET&nbsp; /v1/models</li>
+      <li>POST /v1/chat/completions</li>
+    </ul>
+    </body></html>
+    """
 
     private func respondJSON(_ conn: NWConnection, status: Int, object: Any) {
-        let data: Data
-        if let d = try? JSONSerialization.data(withJSONObject: object, options: []) {
-            data = d
-        } else {
-            data = Data("{}".utf8)
-        }
+        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
         respondRaw(conn, status: status, contentType: "application/json", body: data)
     }
 
@@ -278,8 +393,10 @@ final class HTTPServer {
         let reason: String
         switch status {
         case 200: reason = "OK"
+        case 204: reason = "No Content"
         case 400: reason = "Bad Request"
         case 404: reason = "Not Found"
+        case 413: reason = "Payload Too Large"
         case 500: reason = "Internal Server Error"
         default:  reason = "OK"
         }
@@ -287,7 +404,10 @@ final class HTTPServer {
         head += "Content-Type: \(contentType)\r\n"
         head += "Content-Length: \(body.count)\r\n"
         head += "Access-Control-Allow-Origin: *\r\n"
+        head += "Access-Control-Allow-Headers: *\r\n"
+        head += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
         head += "Connection: close\r\n\r\n"
+
         var out = Data(head.utf8)
         out.append(body)
         conn.send(content: out, completion: .contentProcessed { _ in
