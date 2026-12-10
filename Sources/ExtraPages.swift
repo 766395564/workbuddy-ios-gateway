@@ -1242,10 +1242,16 @@ struct RuntimeLogPage: View {
 
     @State private var copiedAll = false
     @State private var filter = 0
+    @State private var shareURL: URL?
+    @State private var showShare = false
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelCard(title: "运行日志", subtitle: "共 \(engine.logs.count) 条 · 上限 \(engine.logLimit)", icon: "text.alignleft") {
+            PanelCard(
+                title: "系统日志",
+                subtitle: "共 \(engine.logs.count) 条 · 上限 \(engine.logLimit) 条 · 保留最近 \(GatewayEngine.logRetentionDays) 天",
+                icon: "text.alignleft"
+            ) {
                 HStack(spacing: 8) {
                     Button {
                         UIPasteboard.general.string = engine.logs.joined(separator: "\n")
@@ -1261,6 +1267,14 @@ struct RuntimeLogPage: View {
                         engine.clearLogs()
                     } label: {
                         ActionCapsule(text: "清空", symbol: "trash", prominent: false)
+                    }
+                    .glassButton()
+                    .disabled(engine.logs.isEmpty)
+
+                    Button {
+                        exportLogs()
+                    } label: {
+                        ActionCapsule(text: "导出", symbol: "square.and.arrow.up", prominent: false)
                     }
                     .glassButton()
                     .disabled(engine.logs.isEmpty)
@@ -1298,6 +1312,39 @@ struct RuntimeLogPage: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Writes the visible log ring to a .log file and hands it to the share sheet.
+    ///
+    /// A header block goes first so the file states its own version and window —
+    /// otherwise a pasted log says nothing about which build produced it.
+    private func exportLogs() {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+
+        var lines: [String] = [
+            "WorkBuddy 网关 · 系统日志",
+            "导出时间: \(stamp.string(from: Date()))",
+            "记录窗口: 最近 \(GatewayEngine.logRetentionDays) 天 / 最多 \(engine.logLimit) 条",
+            "服务: \(engine.isRunning ? "运行中" : "已停止") · 端口 \(engine.appliedPort)",
+            "上游: \(engine.upstreamOk ? "可用" : "未验证") · \(engine.upstreamStatus)",
+            "账号: \(engine.accountName.isEmpty ? "未配置" : engine.accountName)",
+            String(repeating: "-", count: 48),
+            ""
+        ]
+        lines.append(contentsOf: engine.logs)
+
+        let body = lines.joined(separator: "\n")
+        let name = "wb-gateway-\(Int(Date().timeIntervalSince1970)).log"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try body.write(to: url, atomically: true, encoding: .utf8)
+            shareURL = url
+            showShare = true
+            engine.appendLog("已导出日志 \(engine.logs.count) 条")
+        } catch {
+            engine.appendLog("导出失败：\(error.localizedDescription)")
         }
     }
 
