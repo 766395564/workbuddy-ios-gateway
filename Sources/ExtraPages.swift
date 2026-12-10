@@ -1,0 +1,815 @@
+import SwiftUI
+import UIKit
+
+// MARK: - shared formatting
+
+private func msText(_ t: Double) -> String {
+    if t <= 0 { return "—" }
+    if t < 1 { return "\(Int((t * 1000).rounded())) ms" }
+    return String(format: "%.1f s", t)
+}
+
+private func percentText(_ r: Double) -> String {
+    if r <= 0 { return "—" }
+    return "\(Int((r * 100).rounded()))%"
+}
+
+private struct ModelBucket: Identifiable {
+    let id: String
+    let count: Int
+}
+
+// MARK: - 用量
+
+/// Locally measured traffic. Deliberately not the upstream account's billing
+/// numbers: those live on 积分, and mixing the two makes both untrustworthy.
+struct UsagePage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    private var stats: GatewayEngine.UsageStats { engine.usage }
+
+    private var buckets: [ModelBucket] {
+        stats.byModel
+            .map { ModelBucket(id: $0.key, count: $0.value) }
+            .sorted { $0.count > $1.count }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "本地用量", subtitle: "只统计经这台手机转发的请求", icon: "chart.bar.xaxis") {
+                HStack(spacing: 8) {
+                    MetricTile(value: "\(stats.requests)", label: "总请求", symbol: "arrow.up.arrow.down")
+                    MetricTile(
+                        value: percentText(stats.successRate),
+                        label: "成功率",
+                        tint: stats.failures == 0 ? Theme.success : Theme.warning,
+                        symbol: "checkmark.circle"
+                    )
+                }
+                HStack(spacing: 8) {
+                    MetricTile(value: msText(stats.avgLatency), label: "平均耗时", tint: Theme.violet, symbol: "clock")
+                    MetricTile(value: "\(stats.charCount)", label: "返回字数", tint: Theme.teal, symbol: "text.alignleft")
+                }
+                if stats.promptTokens + stats.completionTokens > 0 {
+                    HStack(spacing: 8) {
+                        MetricTile(value: "\(stats.promptTokens)", label: "输入 tokens", tint: Theme.accent, symbol: "arrow.right")
+                        MetricTile(value: "\(stats.completionTokens)", label: "输出 tokens", tint: Theme.pink, symbol: "arrow.left")
+                    }
+                }
+
+                GlassDivider()
+
+                HStack(spacing: 6) {
+                    Text(stats.requests == 0
+                         ? "还没有请求经过本机"
+                         : "最近一次 \(msText(stats.lastLatency)) · 失败 \(stats.failures) 次")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.muted(scheme))
+                    Spacer()
+                    Button { engine.resetUsage() } label: {
+                        ActionCapsule(text: "清零", symbol: "arrow.counterclockwise", prominent: false)
+                    }
+                    .glassButton()
+                    .disabled(stats.requests == 0)
+                }
+            }
+
+            PanelCard(title: "按模型", icon: "cpu") {
+                if buckets.isEmpty {
+                    EmptyHint(
+                        symbol: "chart.bar",
+                        title: "暂无模型调用",
+                        detail: "客户端通过本机 /v1/chat/completions 发起对话后，这里按模型累计。"
+                    )
+                } else {
+                    let peak = max(1, buckets.first?.count ?? 1)
+                    ForEach(buckets) { bucket in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(bucket.id)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(bucket.count)")
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundColor(Theme.accent)
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Theme.border(scheme).opacity(0.5))
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [Theme.accent, Theme.violet],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
+                                        )
+                                        .frame(width: max(4, geo.size.width * CGFloat(bucket.count) / CGFloat(peak)))
+                                }
+                            }
+                            .frame(height: 5)
+                        }
+                    }
+                }
+            }
+
+            PanelCard(title: "上游账号", icon: "person.crop.circle") {
+                InfoRow(label: "昵称", value: engine.accountName.isEmpty ? "—" : engine.accountName)
+                InfoRow(label: "用户 ID", value: engine.accountUID.isEmpty ? "—" : engine.accountUID, mono: true)
+                InfoRow(label: "积分", value: engine.pointsTotal > 0
+                        ? "\(engine.points) / \(engine.pointsTotal)"
+                        : "\(engine.points)")
+                InfoRow(label: "状态", value: engine.extrasState)
+                HStack(spacing: 7) {
+                    StatusPill(
+                        text: engine.upstreamOk ? "上游可用" : "上游未验证",
+                        color: engine.upstreamOk ? Theme.success : Theme.warning
+                    )
+                    StatusPill(
+                        text: upstream.isConfigured ? "凭据已配" : "缺凭据",
+                        color: upstream.isConfigured ? Theme.accent : Theme.muted(scheme)
+                    )
+                    Spacer()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 模型与档位
+
+/// Model inventory plus the client→upstream id mapping.
+///
+/// The mapping is the real work here: clients ask for `hy4flash-free` and the
+/// upstream may expect something else entirely. Editing it from the phone beats
+/// rebuilding the app for a one-word change.
+struct ModelsPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var draftMap: [String: String] = [:]
+    @State private var draftDefault: String = ""
+    @State private var editingKey: String? = nil
+    @State private var editingValue: String = ""
+
+    private var models: [String] {
+        engine.upstreamModels.isEmpty ? GatewayEngine.availableModels : engine.upstreamModels
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "模型清单", subtitle: engine.upstreamOk ? "来自上游，已实时拉取" : "上游未验证时显示本地占位", icon: "square.stack.3d.up") {
+                HStack(spacing: 7) {
+                    StatusPill(
+                        text: "\(models.count) 个",
+                        color: Theme.accent
+                    )
+                    StatusPill(
+                        text: engine.upstreamOk ? "上游" : "占位",
+                        color: engine.upstreamOk ? Theme.success : Theme.muted(scheme)
+                    )
+                    Spacer()
+                    Button {
+                        upstream.save()
+                        engine.refreshUpstream()
+                    } label: {
+                        ActionCapsule(text: "刷新", symbol: "arrow.triangle.2.circlepath", prominent: false)
+                    }
+                    .glassButton()
+                }
+
+                GlassDivider()
+
+                ForEach(models, id: \.self) { m in
+                    HStack(spacing: 8) {
+                        Text(m)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundColor(Theme.foreground(scheme))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        if let mapped = upstream.modelMap[m], !mapped.isEmpty {
+                            TagChip(text: "→ \(mapped)", color: Theme.violet)
+                        } else {
+                            TagChip(text: "直通", color: Theme.muted(scheme))
+                        }
+                    }
+                }
+            }
+
+            PanelCard(title: "模型映射", subtitle: "客户端模型名 → 上游 model_name；留空表示原样透传", icon: "arrow.triangle.branch") {
+                ForEach(models, id: \.self) { m in
+                    HStack(spacing: 8) {
+                        Text(m)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundColor(Theme.foreground(scheme))
+                            .lineLimit(1)
+                            .frame(maxWidth: 150, alignment: .leading)
+                        Spacer(minLength: 4)
+                        TextField(
+                            "留空 = 透传",
+                            text: Binding(
+                                get: { upstream.modelMap[m] ?? "" },
+                                set: { v in
+                                    var map = upstream.modelMap
+                                    map[m] = v
+                                    upstream.modelMap = map
+                                }
+                            )
+                        )
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Theme.glassTint(scheme))
+                        )
+                        .foregroundColor(Theme.foreground(scheme))
+                        .frame(maxWidth: 160)
+                    }
+                }
+
+                GlassDivider()
+
+                HStack {
+                    Text("兜底模型")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.muted(scheme))
+                    Spacer(minLength: 8)
+                    TextField(
+                        "未知模型时使用",
+                        text: Binding(
+                            get: { upstream.defaultModel },
+                            set: { upstream.defaultModel = $0 }
+                        )
+                    )
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.glassTint(scheme))
+                    )
+                    .foregroundColor(Theme.foreground(scheme))
+                    .frame(maxWidth: 180)
+                }
+
+                Button {
+                    upstream.save()
+                    engine.refreshUpstream()
+                } label: {
+                    ActionCapsule(text: "保存映射", symbol: "checkmark", prominent: true)
+                }
+                .glassButton()
+            }
+
+            PanelCard(title: "档位说明", icon: "info.circle") {
+                Text("映射只改发给上游的 model_name，不影响客户端请求里的名字。配错会直接反映在请求记录的上游错误里。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: - 积分
+
+/// Points breakdown, read straight from the account's growth endpoints.
+struct PointsPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "积分", subtitle: "来自上游账号，只读", icon: "star.circle") {
+                if !upstream.isConfigured {
+                    EmptyHint(
+                        symbol: "person.crop.circle.badge.questionmark",
+                        title: "还没有配置账号",
+                        detail: "先去号池添加一个账号，积分和任务才会拉得到。",
+                        tint: Theme.warning
+                    )
+                } else {
+                    HStack(spacing: 8) {
+                        MetricTile(
+                            value: "\(engine.points)",
+                            label: engine.pointsTotal > 0 ? "当前 / 共 \(engine.pointsTotal)" : "当前积分",
+                            tint: Theme.warning,
+                            symbol: "sparkles"
+                        )
+                        MetricTile(
+                            value: engine.streakDays > 0 ? "\(engine.streakDays)" : "—",
+                            label: "连续签到（天）",
+                            tint: Theme.pink,
+                            symbol: "flame"
+                        )
+                    }
+
+                    GlassDivider()
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(statusColor.opacity(0.9))
+                            .frame(width: 6, height: 6)
+                        Text(engine.extrasState)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                        Spacer()
+                        Button { engine.refreshAccountPanels() } label: {
+                            ActionCapsule(
+                                text: engine.extrasState == "加载中…" ? "加载中" : "刷新",
+                                symbol: "arrow.triangle.2.circlepath",
+                                prominent: false
+                            )
+                        }
+                        .glassButton()
+                        .disabled(engine.extrasState == "加载中…")
+                    }
+                }
+            }
+
+            PanelCard(title: "积分构成", icon: "chart.pie") {
+                if engine.growthRows.isEmpty {
+                    EmptyHint(
+                        symbol: "list.bullet.rectangle",
+                        title: "暂无明细",
+                        detail: "上游返回构成明细后会显示在这里。若一直为空，多半是接口字段变了或凭据不足。"
+                    )
+                } else {
+                    ForEach(Array(engine.growthRows.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row["title"] ?? "—")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                if let d = row["detail"], !d.isEmpty {
+                                    Text(d)
+                                        .font(.system(size: 10))
+                                        .foregroundColor(Theme.muted(scheme))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 6)
+                            if let v = row["value"], !v.isEmpty {
+                                Text(v)
+                                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                                    .foregroundColor(Theme.warning)
+                            }
+                        }
+                        GlassDivider()
+                    }
+                }
+            }
+
+            PanelCard(title: "怎么拿到积分", icon: "lightbulb") {
+                Text("积分只能由你自己的账号在上游产生：签到、做任务、连续登录。这个 App 只读展示，不会替你自动签到或刷任务。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var statusColor: Color {
+        if engine.extrasState == "已同步" { return Theme.success }
+        if engine.extrasState.hasPrefix("部分") { return Theme.warning }
+        if engine.extrasState == "加载中…" { return Theme.accent }
+        return Theme.danger
+    }
+}
+
+// MARK: - 任务中心
+
+struct TasksPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "任务中心", subtitle: "上游活动任务，只读", icon: "list.bullet.clipboard") {
+                if !upstream.isConfigured {
+                    EmptyHint(
+                        symbol: "person.crop.circle.badge.questionmark",
+                        title: "还没有配置账号",
+                        detail: "任务列表需要账号凭据才能拉取。",
+                        tint: Theme.warning
+                    )
+                } else if engine.taskRows.isEmpty {
+                    EmptyHint(
+                        symbol: "tray",
+                        title: "暂无任务",
+                        detail: engine.extrasState == "已同步"
+                            ? "上游当前没有返回任务。"
+                            : "点下面的刷新，或先确认凭据是否被接受。"
+                    )
+                } else {
+                    ForEach(Array(engine.taskRows.enumerated()), id: \.offset) { _, row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(row["title"] ?? "—")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                Spacer(minLength: 6)
+                                if let v = row["value"], !v.isEmpty {
+                                    TagChip(text: "+\(v)", color: Theme.warning)
+                                }
+                                if let s = row["status"], !s.isEmpty {
+                                    TagChip(text: s, color: Theme.accent)
+                                }
+                            }
+                            if let d = row["detail"], !d.isEmpty {
+                                Text(d)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(Theme.muted(scheme))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        GlassDivider()
+                    }
+                }
+
+                Button { engine.refreshAccountPanels() } label: {
+                    ActionCapsule(
+                        text: engine.extrasState == "加载中…" ? "加载中" : "刷新任务",
+                        symbol: "arrow.triangle.2.circlepath"
+                    )
+                }
+                .glassButton()
+                .disabled(!upstream.isConfigured || engine.extrasState == "加载中…")
+            }
+
+            PanelCard(title: "说明", icon: "info.circle") {
+                Text("这里的任务只做展示。手动签到按钮需要单独的写接口，本轮没有接；自动签到和批量刷任务不在范围内。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: - 积分获取
+
+/// How points are earned. Read-only on purpose: the check-in write endpoint is
+/// a separate contract, and an app that silently posts daily is exactly the kind
+/// of automation that gets an account flagged.
+struct EarnPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    private let routes: [(String, String, String)] = [
+        ("日历", "签到", "每个自然日签到一次，连续天数越多倍率越高"),
+        ("checklist", "任务列表", "完成任务中心里的当日任务，奖励立即入账"),
+        ("flame", "连续登录", "连续签到中断后重新累计，断签会清零 streak"),
+        ("sparkles", "活动", "上游不定期开活动，入口在任务中心")
+    ]
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "积分获取", subtitle: "只读展示，不替你做任何签到", icon: "plus.circle") {
+                if !upstream.isConfigured {
+                    EmptyHint(
+                        symbol: "person.crop.circle.badge.questionmark",
+                        title: "还没有配置账号",
+                        detail: "配好账号才能读到你自己的签到状态。",
+                        tint: Theme.warning
+                    )
+                } else {
+                    HStack(spacing: 8) {
+                        MetricTile(
+                            value: engine.streakDays > 0 ? "\(engine.streakDays)" : "—",
+                            label: "连续签到（天）",
+                            tint: Theme.pink,
+                            symbol: "flame"
+                        )
+                        MetricTile(
+                            value: "\(engine.points)",
+                            label: "当前积分",
+                            tint: Theme.warning,
+                            symbol: "star"
+                        )
+                    }
+
+                    GlassDivider()
+
+                    ForEach(Array(routes.enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: item.0)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(Theme.accent)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(Theme.accent.opacity(0.12)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.1)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                Text(item.2)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(Theme.muted(scheme))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+
+                    Button { engine.refreshAccountPanels() } label: {
+                        ActionCapsule(
+                            text: engine.extrasState == "加载中…" ? "加载中" : "刷新状态",
+                            symbol: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .glassButton()
+                    .disabled(engine.extrasState == "加载中…")
+                }
+            }
+
+            PanelCard(title: "为什么没有一键签到", icon: "exclamationmark.triangle") {
+                Text("签到是写操作，需要单独的 POST 接口和幂等处理。没验证过之前不放进 App，免得你以为签了、实际上游拒了，还顺手把连续天数算错。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: - 密钥
+
+/// The API key clients present to this local gateway.
+///
+/// Distinct from the upstream token in 号池: that one authenticates *this phone
+/// to WorkBuddy*, this one authenticates *a client to this phone*. Conflating
+/// them is the usual source of "why is my key rejected" confusion.
+struct KeysPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var reveal = false
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "本地网关密钥", subtitle: "客户端连这台手机时用", icon: "key.horizontal") {
+                HStack(spacing: 8) {
+                    Text(reveal ? settings.gatewayKey : masked(settings.gatewayKey))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(Theme.foreground(scheme))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    Button {
+                        UIPasteboard.general.string = settings.gatewayKey
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+                    } label: {
+                        ActionCapsule(text: copied ? "已复制" : "复制", prominent: false)
+                    }
+                    .glassButton()
+                }
+
+                GlassDivider()
+
+                Toggle(isOn: Binding(
+                    get: { settings.requireKey },
+                    set: { on in
+                        settings.requireKey = on
+                        settings.save()
+                        engine.applyKey(settings.gatewayKey, require: on)
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("要求客户端携带密钥")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(settings.requireKey
+                             ? "缺 Authorization 的请求会被 401 挡掉"
+                             : "当前任意 Authorization 都能通过")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                    }
+                }
+
+                GlassDivider()
+
+                HStack(spacing: 8) {
+                    Button {
+                        reveal.toggle()
+                    } label: {
+                        ActionCapsule(text: reveal ? "隐藏" : "显示", symbol: reveal ? "eye.slash" : "eye", prominent: false)
+                    }
+                    .glassButton()
+
+                    Button {
+                        settings.gatewayKey = AppSettings.makeKey()
+                        settings.save()
+                        engine.applyKey(settings.gatewayKey, require: settings.requireKey)
+                    } label: {
+                        ActionCapsule(text: "重新生成", symbol: "arrow.triangle.2.circlepath", prominent: false)
+                    }
+                    .glassButton()
+
+                    Spacer()
+                }
+
+                Text("改密钥后，正在用旧密钥的客户端会立刻连不上，需要同步更新。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            PanelCard(title: "客户端怎么填", icon: "doc.text") {
+                Text("Base URL 用概览页那个地址；API Key 填上面这串。多数 OpenAI 兼容客户端只支持自定义 Base URL 和 Key 两项。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                GlassDivider()
+                InfoRow(label: "本机地址", value: engine.baseURL, mono: true)
+                InfoRow(label: "校验", value: settings.requireKey ? "开启" : "关闭")
+            }
+        }
+    }
+
+    private func masked(_ s: String) -> String {
+        guard s.count > 12 else { return String(repeating: "•", count: max(4, s.count)) }
+        return "\(s.prefix(6))\(String(repeating: "•", count: 8))\(s.suffix(4))"
+    }
+}
+
+// MARK: - 运行日志
+
+/// Full engine log. 请求记录 shows what clients asked for; this shows what the
+/// gateway itself did — startup, rebinding, upstream probes, errors.
+struct RuntimeLogPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var copiedAll = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "运行日志", subtitle: "共 \(engine.logs.count) 条 · 上限 \(engine.logLimit)", icon: "text.alignleft") {
+                HStack(spacing: 8) {
+                    Button {
+                        UIPasteboard.general.string = engine.logs.joined(separator: "\n")
+                        copiedAll = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedAll = false }
+                    } label: {
+                        ActionCapsule(text: copiedAll ? "已复制" : "复制全部", symbol: "doc.on.doc", prominent: false)
+                    }
+                    .glassButton()
+                    .disabled(engine.logs.isEmpty)
+
+                    Button {
+                        engine.clearLogs()
+                    } label: {
+                        ActionCapsule(text: "清空", symbol: "trash", prominent: false)
+                    }
+                    .glassButton()
+                    .disabled(engine.logs.isEmpty)
+
+                    Spacer()
+                }
+
+                GlassDivider()
+
+                if engine.logs.isEmpty {
+                    EmptyHint(
+                        symbol: "doc.text.magnifyingglass",
+                        title: "还没有日志",
+                        detail: "启动服务、收发请求、探测上游都会写到这里。"
+                    )
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(engine.logs.suffix(200).enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(lineColor(line))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func lineColor(_ line: String) -> Color {
+        if line.contains("失败") || line.contains("错误") || line.contains("error") {
+            return Theme.danger
+        }
+        if line.contains("401") || line.contains("403") { return Theme.warning }
+        return Theme.muted(scheme)
+    }
+}
+
+// MARK: - 网络 / 代理
+
+/// Network facts and per-endpoint diagnostics.
+///
+/// There is no proxy switch here on purpose: iOS routes `URLSession` through the
+/// system proxy automatically, and an app cannot override that. What this screen
+/// can do is tell you *which* endpoint is failing, which is the actual question
+/// behind "为什么连不上".
+struct NetworkPage: View {
+    @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var upstream: UpstreamConfig
+    @Environment(\.colorScheme) private var scheme
+
+    private var lanAddresses: [String] { engine.lanAddresses }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PanelCard(title: "本机地址", icon: "wifi.router") {
+                InfoRow(label: "回环", value: engine.baseURL, mono: true)
+                if let first = lanAddresses.first {
+                    InfoRow(label: "局域网", value: "http://\(first):\(engine.appliedPort)/v1", mono: true)
+                } else {
+                    InfoRow(label: "局域网", value: "未检测到（未连 WiFi？）")
+                }
+                InfoRow(label: "监听端口", value: "\(engine.appliedPort)")
+                InfoRow(label: "状态", value: engine.isRunning ? "运行中" : "已停止")
+            }
+
+            PanelCard(title: "上游连通性", subtitle: "逐个端点探测，定位是哪一层拦住了", icon: "antenna.radiowaves.left.and.right") {
+                if !upstream.isConfigured {
+                    EmptyHint(
+                        symbol: "person.crop.circle.badge.questionmark",
+                        title: "还没有凭据",
+                        detail: "去号池添加账号后，这里会逐个端点测给你看。",
+                        tint: Theme.warning
+                    )
+                } else {
+                    if engine.endpointChecks.isEmpty {
+                        Text("点下面的按钮开始探测")
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.muted(scheme))
+                    } else {
+                        ForEach(Array(engine.endpointChecks.enumerated()), id: \.offset) { _, row in
+                            HStack(alignment: .top, spacing: 8) {
+                                Circle()
+                                    .fill(checkColor(row["ok"] == "1").opacity(0.9))
+                                    .frame(width: 6, height: 6)
+                                    .padding(.top, 4)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row["path"] ?? "—")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(Theme.foreground(scheme))
+                                    Text(row["summary"] ?? "")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(Theme.muted(scheme))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 4)
+                                Text(row["status"] ?? "")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundColor(checkColor(row["ok"] == "1"))
+                            }
+                            GlassDivider()
+                        }
+                    }
+
+                    Button {
+                        engine.checkEndpoints()
+                    } label: {
+                        ActionCapsule(
+                            text: engine.endpointChecks.isEmpty ? "开始探测" : "重新探测",
+                            symbol: "bolt.horizontal",
+                            prominent: true
+                        )
+                    }
+                    .glassButton()
+                }
+            }
+
+            PanelCard(title: "代理说明", icon: "arrow.triangle.swap") {
+                Text("iOS 里 URLSession 跟随系统代理，App 无法单独指定。要让上游走代理，只能在系统 Wi-Fi 设置里配 HTTP 代理，或者用全局 VPN。这里不做假开关。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                GlassDivider()
+                InfoRow(label: "上游地址", value: upstream.baseURL, mono: true)
+                InfoRow(label: "HTTPS", value: upstream.normalizedBase?.scheme == "https" ? "是" : "否")
+            }
+        }
+    }
+
+    private func checkColor(_ ok: Bool) -> Color {
+        ok ? Theme.success : Theme.danger
+    }
+}
+
