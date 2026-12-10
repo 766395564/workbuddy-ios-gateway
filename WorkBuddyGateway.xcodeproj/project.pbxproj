@@ -16,6 +16,7 @@
 		AA00000000000000000009 /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000009 /* SelfTest.swift */; };
 		AA00000000000000000010 /* UpstreamConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000010 /* UpstreamConfig.swift */; };
 		AA00000000000000000011 /* UpstreamClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000011 /* UpstreamClient.swift */; };
+		AA00000000000000000013 /* AccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000013 /* AccountStore.swift */; };
 		AA00000000000000000012 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000012 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +30,7 @@
 		BB00000000000000000009 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		BB00000000000000000010 /* UpstreamConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamConfig.swift; sourceTree = "<group>"; };
 		BB00000000000000000011 /* UpstreamClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamClient.swift; sourceTree = "<group>"; };
+		BB00000000000000000013 /* AccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountStore.swift; sourceTree = "<group>"; };
 		BB00000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000012 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB00000000000000000005 /* WorkBuddyGateway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -65,6 +67,7 @@
 				BB00000000000000000009 /* SelfTest.swift */,
 				BB00000000000000000010 /* UpstreamConfig.swift */,
 				BB00000000000000000011 /* UpstreamClient.swift */,
+				BB00000000000000000013 /* AccountStore.swift */,
 				BB00000000000000000004 /* Info.plist */,
 				BB00000000000000000012 /* Assets.xcassets */,
 			);
@@ -157,6 +160,7 @@
 				AA00000000000000000009 /* SelfTest.swift in Sources */,
 				AA00000000000000000010 /* UpstreamConfig.swift in Sources */,
 				AA00000000000000000011 /* UpstreamClient.swift in Sources */,
+				AA00000000000000000013 /* AccountStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -224,7 +228,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -247,7 +251,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
