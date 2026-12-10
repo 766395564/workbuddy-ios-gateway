@@ -52,6 +52,27 @@ final class UpstreamConfig: ObservableObject {
     /// Fallback upstream model when the client asks for something unknown.
     @Published var defaultModel: String = ""
 
+    /// Reasoning effort sent upstream. Empty = omit the field.
+    ///
+    /// The official CLI sends `reasoning_effort` only for models that accept it,
+    /// and the upstream rejects unknown values per model (a `low` on a
+    /// high-only model returns 400). Empty is therefore the safe default.
+    @Published var reasoningEffort: String = ""
+
+    /// Allow the upstream to use this conversation for model training.
+    ///
+    /// Drives `X-Private-Data`: false (default) sends `true`, which means "do not
+    /// train on this", matching the official desktop default. Turning it on sends
+    /// `false` — only meaningful for personal accounts; enterprise accounts stay
+    /// opted out upstream regardless.
+    @Published var allowModelTraining: Bool = false
+
+    /// Timeout for a normal upstream call.
+    @Published var requestTimeout: Double = 120
+
+    /// Timeout for one streaming chat turn.
+    @Published var streamTimeout: Double = 300
+
     /// Model ids hidden from the client-facing `/v1/models` list.
     ///
     /// Only affects discovery: a client that names a hidden model explicitly
@@ -84,6 +105,10 @@ final class UpstreamConfig: ObservableObject {
         static let modelMap = "upstream.modelMap"
         static let defaultModel = "upstream.defaultModel"
         static let hiddenModels = "upstream.hiddenModels"
+        static let reasoningEffort = "upstream.reasoningEffort"
+        static let allowModelTraining = "upstream.allowModelTraining"
+        static let requestTimeout = "upstream.requestTimeout"
+        static let streamTimeout = "upstream.streamTimeout"
         static let replyTimeout = "upstream.replyTimeout"
         static let keepRawEvents = "upstream.keepRawEvents"
     }
@@ -103,6 +128,14 @@ final class UpstreamConfig: ObservableObject {
         if let h = defaults.array(forKey: Keys.hiddenModels) as? [String] {
             hiddenModels = h
         }
+        reasoningEffort = defaults.string(forKey: Keys.reasoningEffort) ?? ""
+        if defaults.object(forKey: Keys.allowModelTraining) != nil {
+            allowModelTraining = defaults.bool(forKey: Keys.allowModelTraining)
+        }
+        let rt = defaults.double(forKey: Keys.requestTimeout)
+        if rt >= 10 && rt <= 600 { requestTimeout = rt }
+        let st = defaults.double(forKey: Keys.streamTimeout)
+        if st >= 30 && st <= 900 { streamTimeout = st }
         if let m = defaults.dictionary(forKey: Keys.modelMap) as? [String: String] {
             modelMap = m
         }
@@ -129,6 +162,10 @@ final class UpstreamConfig: ObservableObject {
         defaults.set(modelMap, forKey: Keys.modelMap)
         defaults.set(defaultModel, forKey: Keys.defaultModel)
         defaults.set(hiddenModels, forKey: Keys.hiddenModels)
+        defaults.set(reasoningEffort, forKey: Keys.reasoningEffort)
+        defaults.set(allowModelTraining, forKey: Keys.allowModelTraining)
+        defaults.set(requestTimeout, forKey: Keys.requestTimeout)
+        defaults.set(streamTimeout, forKey: Keys.streamTimeout)
         defaults.set(replyTimeout, forKey: Keys.replyTimeout)
         defaults.set(keepRawEvents, forKey: Keys.keepRawEvents)
     }
