@@ -49,6 +49,15 @@ final class AppSettings: ObservableObject {
     /// "paste the base URL and go" work.
     @Published var requireKey: Bool = false
 
+    /// 网关总开关。
+    ///
+    /// 关掉 = 停止监听 + 停止后台保活 + 不再发起任何上游请求。
+    ///
+    /// 它存在的理由不是省一次点击，而是给出一个**确定的停止状态**。现在停止
+    /// 服务分散在三处（概览的启停按钮、自动启动开关、保活开关），任何一处没
+    /// 关干净都会留下"以为停了其实还在跑"的错觉——后台常驻的 App 尤其如此。
+    @Published var gatewayEnabled: Bool = true
+
     private let defaults = UserDefaults.standard
 
     private enum Keys {
@@ -59,6 +68,7 @@ final class AppSettings: ObservableObject {
         static let autoStart = "autoStart"
         static let gatewayKey = "gateway.key"
         static let requireKey = "gateway.requireKey"
+        static let gatewayEnabled = "gateway.enabled"
     }
 
     init() {
@@ -87,6 +97,9 @@ final class AppSettings: ObservableObject {
         if defaults.object(forKey: Keys.requireKey) != nil {
             requireKey = defaults.bool(forKey: Keys.requireKey)
         }
+        if defaults.object(forKey: Keys.gatewayEnabled) != nil {
+            gatewayEnabled = defaults.bool(forKey: Keys.gatewayEnabled)
+        }
     }
 
     func save() {
@@ -97,6 +110,7 @@ final class AppSettings: ObservableObject {
         defaults.set(logLimit, forKey: Keys.logLimit)
         defaults.set(gatewayKey, forKey: Keys.gatewayKey)
         defaults.set(requireKey, forKey: Keys.requireKey)
+        defaults.set(gatewayEnabled, forKey: Keys.gatewayEnabled)
     }
 
     static func makeKey() -> String {
