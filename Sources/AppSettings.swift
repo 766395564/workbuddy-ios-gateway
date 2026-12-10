@@ -43,6 +43,12 @@ final class AppSettings: ObservableObject {
     /// Start the listener on launch instead of waiting for the 启动 button.
     @Published var autoStart: Bool = true
 
+    /// Key clients present to this gateway (not the upstream token — see 号池).
+    @Published var gatewayKey: String = ""
+    /// When false, any Authorization value is accepted, which is what makes
+    /// "paste the base URL and go" work.
+    @Published var requireKey: Bool = false
+
     private let defaults = UserDefaults.standard
 
     private enum Keys {
@@ -51,6 +57,8 @@ final class AppSettings: ObservableObject {
         static let port = "serverPort"
         static let logLimit = "logLimit"
         static let autoStart = "autoStart"
+        static let gatewayKey = "gateway.key"
+        static let requireKey = "gateway.requireKey"
     }
 
     init() {
@@ -68,6 +76,17 @@ final class AppSettings: ObservableObject {
         if p >= 1024 && p <= 65535 { port = UInt16(p) }
         let l = defaults.integer(forKey: Keys.logLimit)
         if l > 0 { logLimit = max(20, min(5000, l)) }
+
+        if let k = defaults.string(forKey: Keys.gatewayKey), !k.isEmpty {
+            gatewayKey = k
+        } else {
+            // First launch: mint one so the 密钥 screen is never blank.
+            gatewayKey = AppSettings.makeKey()
+            defaults.set(gatewayKey, forKey: Keys.gatewayKey)
+        }
+        if defaults.object(forKey: Keys.requireKey) != nil {
+            requireKey = defaults.bool(forKey: Keys.requireKey)
+        }
     }
 
     func save() {
@@ -76,5 +95,12 @@ final class AppSettings: ObservableObject {
         defaults.set(autoStart, forKey: Keys.autoStart)
         defaults.set(Int(port), forKey: Keys.port)
         defaults.set(logLimit, forKey: Keys.logLimit)
+        defaults.set(gatewayKey, forKey: Keys.gatewayKey)
+        defaults.set(requireKey, forKey: Keys.requireKey)
+    }
+
+    static func makeKey() -> String {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        return "sk-wb-" + String(raw.prefix(28))
     }
 }
