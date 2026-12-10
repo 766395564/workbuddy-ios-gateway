@@ -10,13 +10,14 @@ import UIKit
 /// facts now sit under the address card on 概览, and the model list lives on
 /// 上游 where the credentials are. Fewer screens, less sideways navigation.
 enum PanelPage: String, CaseIterable, Identifiable {
-    case overview, upstream, logs, selfTest, settings
+    case overview, accounts, upstream, logs, selfTest, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview: return "概览"
+        case .accounts: return "号池"
         case .upstream: return "上游"
         case .logs:     return "记录"
         case .selfTest: return "自检"
@@ -27,6 +28,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
+        case .accounts: return "person.2"
         case .upstream: return "antenna.radiowaves.left.and.right"
         case .logs:     return "list.bullet.rectangle"
         case .selfTest: return "checkmark.seal"
@@ -36,10 +38,9 @@ enum PanelPage: String, CaseIterable, Identifiable {
 
     var group: String {
         switch self {
-        case .overview:          return "连接"
-        case .upstream:          return "连接"
-        case .logs, .selfTest:   return "诊断"
-        case .settings:          return "系统"
+        case .overview, .accounts, .upstream: return "连接"
+        case .logs, .selfTest:                return "诊断"
+        case .settings:                       return "系统"
         }
     }
 
@@ -60,6 +61,7 @@ struct ContentView: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var upstream: UpstreamConfig
     @EnvironmentObject var engine: GatewayEngine
+    @EnvironmentObject var accounts: AccountStore
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
 
@@ -73,6 +75,15 @@ struct ContentView: View {
     /// Live horizontal drag used for the drawer; kept separate from the
     /// committed `drawerOpen` so the gesture can be cancelled without a jump.
     @State private var drawerDrag: CGFloat = 0
+
+    // 号池 editor state. `draft` is a detached copy: editing an account must not
+    // write through to the store until 保存 is tapped, otherwise 取消 is a lie.
+    @State private var editorOpen = false
+    @State private var draft = GatewayAccount()
+    @State private var editingID: UUID? = nil
+    @State private var pendingDelete: GatewayAccount? = nil
+    @State private var showSecretHint = false
+    @State private var testingID: UUID? = nil
 
     private var drawerWidth: CGFloat {
         let w = UIScreen.main.bounds.width
@@ -159,16 +170,39 @@ struct ContentView: View {
                 }
         )
         .onAppear {
-            if !engine.isRunning { engine.start() }
+            if settings.autoStart && !engine.isRunning { engine.start() }
             if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+            // A pool entry beats an empty manual config: someone who added an
+            // account expects it to be the one in use on next launch.
+            if upstream.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               accounts.active != nil {
+                accounts.applyActive(to: upstream)
+            }
             if upstream.isConfigured { engine.refreshUpstream() }
         }
         .onChange(of: scenePhase) { phase in
             settings.save()
             if phase == .active {
-                if !engine.isRunning { engine.start() }
+                if settings.autoStart && !engine.isRunning { engine.start() }
                 if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
             }
+        }
+        .sheet(isPresented: $editorOpen) {
+            accountEditor
+        }
+        .alert(item: $pendingDelete) { victim in
+            Alert(
+                title: Text("删除账号"),
+                message: Text("「\(victim.displayName)」会从本机移除，令牌一并删除。"),
+                primaryButton: .destructive(Text("删除")) {
+                    accounts.remove(id: victim.id)
+                    if accounts.activeID != nil {
+                        accounts.applyActive(to: upstream)
+                        engine.refreshUpstream()
+                    }
+                },
+                secondaryButton: .cancel(Text("取消"))
+            )
         }
     }
 
@@ -278,7 +312,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v0.5.0 · 本地 iOS")
+                Text("v0.6.0 · 本地 iOS")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -380,6 +414,7 @@ struct ContentView: View {
     private var pageContent: some View {
         switch page {
         case .overview:  overviewPage
+        case .accounts:  accountsPage
         case .upstream:  upstreamPage
         case .logs:      logsPage
         case .selfTest:  selfTestPage
@@ -427,7 +462,7 @@ struct ContentView: View {
                     Divider().frame(height: 32).opacity(0.3)
                     statCell("请求数", "\(engine.requestCount)")
                     Divider().frame(height: 32).opacity(0.3)
-                    statCell("端口", "\(engine.port)")
+                    statCell("端口", "\(engine.appliedPort)")
                 }
 
                 if !engine.lastError.isEmpty {
@@ -456,12 +491,12 @@ struct ContentView: View {
                         .font(.system(size: 11))
                         .foregroundColor(Theme.muted(scheme))
                     HStack(spacing: 8) {
-                        Text("http://\(first):\(engine.port)/v1")
+                        Text("http://\(first):\(engine.appliedPort)/v1")
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundColor(Theme.foreground(scheme))
                             .textSelection(.enabled)
                         Spacer(minLength: 0)
-                        copyButton("http://\(first):\(engine.port)/v1", tag: "lan")
+                        copyButton("http://\(first):\(engine.appliedPort)/v1", tag: "lan")
                     }
                 }
 
@@ -562,6 +597,363 @@ struct ContentView: View {
                 .foregroundColor(Theme.accent)
         }
         .glassButton()
+    }
+
+    // MARK: 号池
+
+    private var accountsPage: some View {
+        VStack(spacing: 12) {
+            PanelCard {
+                HStack(spacing: 8) {
+                    Text("账号池")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.foreground(scheme))
+                    Spacer()
+                    StatusPill(
+                        text: accounts.accounts.isEmpty
+                            ? "空"
+                            : "\(accounts.enabledCount)/\(accounts.accounts.count) 启用",
+                        color: accounts.accounts.isEmpty ? Theme.muted(scheme) : Theme.success
+                    )
+                }
+
+                Text(accounts.summary)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(accounts.active == nil ? Theme.muted(scheme) : Theme.success)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    startAdding()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 13))
+                        Text("添加账号")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.accent.opacity(0.16))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Theme.accent.opacity(0.3), lineWidth: 1)
+                    )
+                    .foregroundColor(Theme.accent)
+                }
+                .glassButton()
+            }
+
+            if accounts.accounts.isEmpty {
+                PanelCard {
+                    Text("还没有账号")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Theme.foreground(scheme))
+                    Text("点上面的「添加账号」，填入你自己账号的 accessToken 与 deviceToken。凭据只落在本机的 UserDefaults 里，不进仓库、不上传。")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                ForEach(accounts.accounts) { a in
+                    accountRow(a)
+                }
+            }
+
+            PanelCard {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                    Text("号池只是在你自己的几个账号之间切换")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundColor(Theme.foreground(scheme))
+
+                Text("它不会生成身份、不改设备指纹、不把同一个账号伪装成多台设备。切换只影响本地网关用哪套令牌转发。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func accountRow(_ a: GatewayAccount) -> some View {
+        let isActive = accounts.activeID == a.id
+        return PanelCard {
+            HStack(alignment: .top, spacing: 10) {
+                Circle()
+                    .fill(a.enabled
+                          ? (isActive ? Theme.success : Theme.accent)
+                          : Theme.muted(scheme).opacity(0.45))
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 6)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(a.displayName)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(Theme.foreground(scheme))
+                            .lineLimit(1)
+                        if isActive {
+                            Text("当前")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Theme.success.opacity(0.18)))
+                                .foregroundColor(Theme.success)
+                        }
+                    }
+
+                    Text("\(a.hostLabel) · \(UpstreamConfig.mask(a.accessToken))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(Theme.muted(scheme))
+                        .lineLimit(1)
+
+                    if !a.isComplete {
+                        Text("缺 deviceToken，上游大概率回 401")
+                            .font(.system(size: 10))
+                            .foregroundColor(Theme.warning)
+                    } else if !a.lastStatus.isEmpty {
+                        Text(a.lastStatus)
+                            .font(.system(size: 10))
+                            .foregroundColor(a.lastStatus.hasPrefix("正常") ? Theme.success : Theme.muted(scheme))
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Toggle("", isOn: Binding(
+                    get: { accounts.account(id: a.id)?.enabled ?? a.enabled },
+                    set: { on in setAccountEnabled(a, on) }
+                ))
+                .labelsHidden()
+                .scaleEffect(0.82)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    useAccount(a)
+                } label: {
+                    Text(isActive ? "使用中" : "设为当前")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(
+                            isActive ? Theme.success.opacity(0.14) : Theme.accent.opacity(0.14)
+                        ))
+                        .foregroundColor(isActive ? Theme.success : Theme.accent)
+                }
+                .disabled(isActive || !a.enabled)
+                .glassButton()
+
+                Button {
+                    startEditing(a)
+                } label: {
+                    Text("编辑")
+                        .font(.system(size: 11.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Theme.glassTint(scheme)))
+                        .foregroundColor(Theme.foreground(scheme).opacity(0.85))
+                }
+                .glassButton()
+
+                Button {
+                    testAccount(a)
+                } label: {
+                    Text(testingID == a.id ? "测试中…" : "测试")
+                        .font(.system(size: 11.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Theme.glassTint(scheme)))
+                        .foregroundColor(testingID == a.id ? Theme.muted(scheme) : Theme.foreground(scheme).opacity(0.85))
+                }
+                .disabled(testingID != nil || !a.isComplete)
+                .glassButton()
+
+                Spacer()
+
+                Button {
+                    pendingDelete = a
+                } label: {
+                    Text("删除")
+                        .font(.system(size: 11.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundColor(Theme.danger)
+                }
+                .glassButton()
+            }
+        }
+    }
+
+    // MARK: 号池 editor
+
+    private var accountEditor: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { closeEditor() }
+                    .font(.system(size: 13.5))
+                    .foregroundColor(Theme.muted(scheme))
+
+                Spacer()
+
+                Text(editingID == nil ? "添加账号" : "编辑账号")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.foreground(scheme))
+
+                Spacer()
+
+                Button("保存") { commitDraft() }
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(canSaveDraft ? Theme.accent : Theme.muted(scheme))
+                    .disabled(!canSaveDraft)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 54)
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Theme.glassRim(scheme)).frame(height: 0.5).opacity(0.6)
+            }
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    PanelCard {
+                        Text("这个账号是谁")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Theme.foreground(scheme))
+                        fieldRow("备注名", text: $draft.label, placeholder: "例如：主号 / 备用")
+                        fieldRow("上游地址", text: $draft.baseURL, mono: true, placeholder: "https://work.trae.cn")
+                    }
+
+                    PanelCard {
+                        Text("凭据")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text("只存本机。两段都要填，上游只认 Bearer 会回 401。")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        secureRow("accessToken", text: $draft.accessToken)
+                        secureRow("deviceToken", text: $draft.deviceToken)
+                        fieldRow("userId（可选）", text: $draft.userId, mono: true, placeholder: "X-User-Id")
+                    }
+
+                    PanelCard {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("启用")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Theme.foreground(scheme))
+                                Text("停用的账号不会参与切换")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(Theme.muted(scheme))
+                            }
+                            Spacer()
+                            Toggle("", isOn: $draft.enabled).labelsHidden()
+                        }
+                    }
+
+                    Button {
+                        showSecretHint.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: showSecretHint ? "eye.slash" : "eye")
+                                .font(.system(size: 11))
+                            Text(showSecretHint ? "隐藏令牌长度" : "查看令牌长度")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundColor(Theme.muted(scheme))
+                    }
+                    .glassButton()
+
+                    if showSecretHint {
+                        Text("accessToken \(draft.accessToken.count) 字符 · deviceToken \(draft.deviceToken.count) 字符")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(Theme.muted(scheme))
+                    }
+                }
+                .padding(14)
+                .padding(.bottom, bottomInset)
+            }
+        }
+        .background(Theme.background(scheme).ignoresSafeArea())
+    }
+
+    private var canSaveDraft: Bool {
+        !draft.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func startAdding() {
+        draft = GatewayAccount(baseURL: upstream.baseURL.isEmpty ? "https://work.trae.cn" : upstream.baseURL)
+        editingID = nil
+        showSecretHint = false
+        editorOpen = true
+    }
+
+    private func startEditing(_ a: GatewayAccount) {
+        draft = a
+        editingID = a.id
+        showSecretHint = false
+        editorOpen = true
+    }
+
+    private func closeEditor() {
+        editorOpen = false
+        editingID = nil
+    }
+
+    private func commitDraft() {
+        var a = draft
+        a.baseURL = a.normalizedBaseURL
+        if let id = editingID {
+            a.id = id
+            accounts.update(a)
+        } else {
+            accounts.add(a)
+        }
+        // Adding or editing the active account must reach the gateway at once;
+        // anything else waits until the user picks it.
+        if accounts.activeID == a.id {
+            accounts.applyActive(to: upstream)
+            engine.refreshUpstream()
+        }
+        closeEditor()
+    }
+
+    private func useAccount(_ a: GatewayAccount) {
+        accounts.setActive(a.id)
+        accounts.applyActive(to: upstream)
+        engine.refreshUpstream()
+    }
+
+    /// Probe this one account and write the verdict back onto it.
+    ///
+    /// Deliberately does not change which account is active — checking a backup
+    /// token must not silently switch the gateway away from a working one.
+    private func testAccount(_ a: GatewayAccount) {
+        testingID = a.id
+        engine.probeAccount(
+            baseURL: a.normalizedBaseURL,
+            accessToken: a.accessToken,
+            deviceToken: a.deviceToken,
+            userId: a.userId
+        ) { ok, summary in
+            testingID = nil
+            accounts.markChecked(id: a.id, status: (ok ? "正常 · " : "失败 · ") + summary)
+        }
+    }
+
+    private func setAccountEnabled(_ a: GatewayAccount, _ on: Bool) {
+        accounts.setEnabled(on, id: a.id)
+        // Enabling/disabling can change which account is active (disabling the
+        // active one promotes the next enabled account), so always re-push.
+        accounts.applyActive(to: upstream)
+        engine.refreshUpstream()
     }
 
     // MARK: 上游
@@ -808,7 +1200,7 @@ struct ContentView: View {
                         .foregroundColor(Theme.foreground(scheme))
                     Spacer()
                     Button {
-                        selfTest.run(port: engine.port, keepAlive: keepAlive)
+                        selfTest.run(port: engine.appliedPort, keepAlive: keepAlive)
                     } label: {
                         Text(selfTest.isRunning ? "检测中…" : "开始检测")
                             .font(.system(size: 12.5, weight: .medium))
@@ -858,9 +1250,14 @@ struct ContentView: View {
 
     // MARK: 设置
 
-    /// Deliberately three short cards. Everything advanced (client identity
-    /// headers, raw events, model mapping) lives on 上游 or stays folded, so
-    /// this screen is only what a phone user actually changes.
+    /// Every switch here owns a real behaviour, not just a stored flag:
+    ///
+    /// - 外观      → repaints immediately (preferredColorScheme is driven by it)
+    /// - 自动启动   → decides whether onAppear/scenePhase starts the listener
+    /// - 端口      → edits the intent; 应用并重启 is what rebinds it
+    /// - 日志条数   → trims the ring buffer the moment it changes
+    /// - 后台保活   → starts/stops the silent audio loop
+    /// - 上游凭据   → read-only summary of what the pool selected
     private var settingsPage: some View {
         VStack(spacing: 12) {
             PanelCard {
@@ -878,6 +1275,9 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                Text("切换立即生效")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
             }
 
             PanelCard {
@@ -885,6 +1285,29 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("启动时自动开服务")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(settings.autoStart ? "进 App 即监听" : "需要手动点「启动」")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { settings.autoStart },
+                        set: { on in
+                            settings.autoStart = on
+                            settings.save()
+                            if on && !engine.isRunning { engine.start() }
+                        }
+                    )).labelsHidden()
+                }
+
+                Divider().opacity(0.3)
+
                 HStack {
                     Text("端口")
                         .font(.system(size: 13))
@@ -893,11 +1316,10 @@ struct ContentView: View {
                     TextField("端口", value: Binding(
                         get: { Int(engine.port) },
                         set: { v in
-                            if v >= 1024 && v <= 65535 {
-                                engine.port = UInt16(v)
-                                settings.port = UInt16(v)
-                                settings.save()
-                            }
+                            guard v >= 1024 && v <= 65535 else { return }
+                            engine.port = UInt16(v)
+                            settings.port = UInt16(v)
+                            settings.save()
                         }
                     ), format: .number)
                     .keyboardType(.numberPad)
@@ -905,20 +1327,140 @@ struct ContentView: View {
                     .font(.system(size: 13, design: .monospaced))
                     .frame(width: 84)
                 }
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(engine.isRunning ? Theme.success : Theme.muted(scheme).opacity(0.5))
+                        .frame(width: 6, height: 6)
+                    Text(engine.isRunning
+                         ? "正在监听 \(engine.appliedPort)"
+                         : "服务未运行")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(engine.isRunning ? Theme.success : Theme.muted(scheme))
+                    Spacer()
+                    if engine.portNeedsRestart {
+                        Text("待生效 \(engine.port)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(Theme.warning)
+                    }
+                }
+
                 Button {
                     engine.restart()
                 } label: {
-                    Text("按新端口重启")
+                    Text(engine.portNeedsRestart ? "应用并重启" : "按当前端口重启")
                         .font(.system(size: 12.5, weight: .medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
                         .background(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Theme.accent.opacity(0.14))
+                                .fill(engine.portNeedsRestart
+                                      ? Theme.accent.opacity(0.18)
+                                      : Theme.glassTint(scheme))
                         )
-                        .foregroundColor(Theme.accent)
+                        .foregroundColor(engine.portNeedsRestart ? Theme.accent : Theme.muted(scheme))
                 }
                 .glassButton()
+
+                Divider().opacity(0.3)
+
+                HStack {
+                    Text("日志条数")
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.muted(scheme))
+                    Spacer()
+                    TextField("条数", value: Binding(
+                        get: { settings.logLimit },
+                        set: { v in
+                            let clamped = max(20, min(5000, v))
+                            settings.logLimit = clamped
+                            settings.save()
+                            engine.setLogLimit(clamped)
+                        }
+                    ), format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 13, design: .monospaced))
+                    .frame(width: 84)
+                }
+                Text("保留最近 \(engine.logLimit) 条 · 改动立即裁剪，无需重启")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+            }
+
+            PanelCard {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("后台保活")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(keepAlive.isActive
+                             ? "静音音频循环中，可后台常驻"
+                             : "未激活，切后台约 30 秒被挂起")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(keepAlive.isActive ? Theme.success : Theme.muted(scheme))
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { settings.keepAliveEnabled },
+                        set: { on in
+                            settings.keepAliveEnabled = on
+                            settings.save()
+                            if on { keepAlive.start() } else { keepAlive.stop() }
+                        }
+                    )).labelsHidden()
+                }
+                if !keepAlive.lastError.isEmpty {
+                    Text(keepAlive.lastError)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.danger)
+                }
+            }
+
+            PanelCard {
+                HStack(spacing: 8) {
+                    Text("上游凭据")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.foreground(scheme))
+                    Spacer()
+                    StatusPill(
+                        text: upstream.isConfigured ? "已配置" : "未配置",
+                        color: upstream.isConfigured ? Theme.success : Theme.warning
+                    )
+                }
+                Divider().opacity(0.3)
+                keyValue("来源", upstreamSource)
+                keyValue("地址", upstream.baseURL, mono: true)
+                keyValue("accessToken", UpstreamConfig.mask(upstream.accessToken), mono: true)
+                keyValue("deviceToken", UpstreamConfig.mask(upstream.deviceToken), mono: true)
+
+                HStack(spacing: 8) {
+                    Button {
+                        goto(.accounts)
+                    } label: {
+                        Text("管理号池")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.accent.opacity(0.16)))
+                            .foregroundColor(Theme.accent)
+                    }
+                    .glassButton()
+
+                    Button {
+                        goto(.upstream)
+                    } label: {
+                        Text("手动编辑")
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.glassTint(scheme)))
+                            .foregroundColor(Theme.foreground(scheme).opacity(0.85))
+                    }
+                    .glassButton()
+
+                    Spacer()
+                }
             }
 
             PanelCard {
@@ -926,15 +1468,29 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "0.5.0")
+                keyValue("版本", "0.6.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
+                keyValue("账号", "\(accounts.accounts.count) 个 · \(accounts.enabledCount) 启用")
             }
         }
     }
 
     // MARK: helpers
+
+    /// Where the live credentials came from. Comparing against the pool entry
+    /// matters: after a manual edit on 上游, claiming "号池 · 主号" would be a lie.
+    private var upstreamSource: String {
+        let token = upstream.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty { return "未配置" }
+        if let a = accounts.active,
+           a.accessToken == upstream.accessToken,
+           a.deviceToken == upstream.deviceToken {
+            return "号池 · \(a.displayName)"
+        }
+        return "手动填写"
+    }
 
     private func keyValue(_ k: String, _ v: String, mono: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
