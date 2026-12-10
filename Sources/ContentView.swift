@@ -9,6 +9,8 @@ struct ContentView: View {
     @ObservedObject var keepAlive: KeepAliveAudio
     @Environment(\.scenePhase) private var scenePhase
 
+    @StateObject private var selfTest = SelfTest()
+
     var body: some View {
         NavigationView {
             ScrollView {
@@ -16,6 +18,7 @@ struct ContentView: View {
                     overviewCard
                     endpointCard
                     keepAliveCard
+                    selfTestCard
                     settingsCard
                     logCard
                 }
@@ -217,6 +220,55 @@ struct ContentView: View {
                     .foregroundColor(Theme.accent)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+        }
+    }
+
+    // MARK: - 自检
+
+    private var selfTestCard: some View {
+        PanelCard(title: "自检", subtitle: "逐项验证本机功能是否真的可用") {
+            Button {
+                selfTest.run(port: engine.port, keepAlive: keepAlive)
+            } label: {
+                Text(selfTest.isRunning ? "检测中…" : "运行自检")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Theme.accent)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+            }
+            .disabled(selfTest.isRunning)
+
+            ForEach(selfTest.items) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(item.state.rawValue)
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 32)
+                        .foregroundColor(stateColor(item.state))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name)
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.foreground(scheme))
+                        if !item.detail.isEmpty {
+                            Text(item.detail)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(Theme.muted(scheme))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private func stateColor(_ s: SelfTest.State) -> Color {
+        switch s {
+        case .pass: return Theme.success
+        case .fail: return Theme.danger
+        case .running: return Theme.warning
+        case .idle: return Theme.muted(scheme)
         }
     }
 
