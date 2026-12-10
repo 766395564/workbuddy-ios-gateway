@@ -135,10 +135,20 @@ final class UpstreamConfig: ObservableObject {
 
     // MARK: - derived
 
+    /// Whether the gateway can attempt a forward.
+    ///
+    /// Only the bearer is mandatory. The upstream treats `X-Device-Token` as
+    /// optional — the desktop gateway sends it only when the user supplied one
+    /// ("令牌和错误码都没有时都不发") — and OAuth login never returns one, so
+    /// requiring it here would make every freshly authorised account unusable.
     var isConfigured: Bool {
         !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !deviceToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && normalizedBase != nil
+    }
+
+    /// True when the device token is absent, which is normal after OAuth login.
+    var lacksDeviceToken: Bool {
+        deviceToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Only a missing token counts as fatal; the device token is reported as a
@@ -147,7 +157,7 @@ final class UpstreamConfig: ObservableObject {
     var statusSummary: String {
         if accessToken.isEmpty && deviceToken.isEmpty { return "未配置上游凭据" }
         if accessToken.isEmpty { return "缺少 accessToken" }
-        if deviceToken.isEmpty { return "缺少 deviceToken（大概率 401）" }
+        if deviceToken.isEmpty { return "已授权（无 deviceToken，正常）" }
         return "已配置"
     }
 
