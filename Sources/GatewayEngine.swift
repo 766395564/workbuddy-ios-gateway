@@ -33,6 +33,10 @@ final class GatewayEngine: ObservableObject {
     private var upstream: UpstreamClient?
     private var server: HTTPServer?
 
+    /// Optional system-prompt injection applied to forwarded conversations.
+    /// Assigned by the app entry point; nil means "never inject".
+    var promptInject: PromptInjectConfig?
+
     init(port: UInt16, logLimit: Int, upstreamConfig: UpstreamConfig = UpstreamConfig()) {
         self.port = port
         self.appliedPort = port
@@ -96,10 +100,11 @@ final class GatewayEngine: ObservableObject {
         server = s
         s.chatHandler = { [weak self] model, messages, reply in
             guard let self = self else { return }
-            // Usage accounting lives here, not in HTTPServer: only this layer
-            // owns the counters and knows the round-trip start time.
+            // Prompt shaping happens here, at the boundary between what the
+            // client sent and what reaches the upstream.
+            let shaped = self.promptInject?.apply(to: messages) ?? messages
             let started = Date()
-            self.runChat(model: model, messages: messages) { payload in
+            self.runChat(model: model, messages: shaped) { payload in
                 let isError = payload["error"] != nil
                 let choices = payload["choices"] as? [[String: Any]]
                 let message = choices?.first?["message"] as? [String: Any]
