@@ -98,8 +98,8 @@ final class UpstreamClient {
             "X-Agent-Purpose": "conversation",
 
             // Opt out of using this conversation for model training; the
-            // official desktop sends true by default.
-            "X-Private-Data": "true",
+            // official desktop sends true by default. The switch flips it.
+            "X-Private-Data": config.allowModelTraining ? "false" : "true",
 
             "X-Product": IdentityProfile.productType,
             "X-Domain": config.normalizedBase?.host ?? "www.workbuddy.cn",
@@ -524,7 +524,7 @@ final class UpstreamClient {
         // Official CLI body fields, from internal/upstream/official_body.go.
         let harness = "{\"schemaVersion\":1,\"harnessVersion\":\"" + IdentityProfile.cliVersion
             + "\",\"stepIndex\":0,\"agent\":{\"depth\":0}}"
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "model": model,
             "messages": messages,
             "stream": true,
@@ -534,10 +534,17 @@ final class UpstreamClient {
                 "initiator": "user"
             ]
         ]
+        // Only send effort when configured: models that do not accept it reject
+        // the whole request rather than ignoring the field.
+        let effort = config.reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !effort.isEmpty {
+            payload["reasoning_effort"] = effort
+            payload["reasoning_summary"] = "auto"
+        }
 
         var req = URLRequest(url: base.appendingPathComponent("v2/chat/completions"))
         req.httpMethod = "POST"
-        req.timeoutInterval = 240
+        req.timeoutInterval = max(30, min(900, config.streamTimeout))
         req.httpBody = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
         for (k, v) in headers(accept: "text/event-stream",
                               extraHeaders: ["X-Conversation-ID": UUID().uuidString]) {
