@@ -14,6 +14,40 @@ private func percentText(_ r: Double) -> String {
     return "\(Int((r * 100).rounded()))%"
 }
 
+/// Single-line labelled text field used by the 身份伪装 and 密钥 screens.
+///
+/// A shared struct rather than a private method: both screens need the same
+/// control, and a method living inside one view cannot be called from another.
+private struct FieldRow: View {
+    @Environment(\.colorScheme) private var scheme
+    let label: String
+    @Binding var text: String
+    let placeholder: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.muted(scheme))
+            TextField(placeholder, text: $text)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(Theme.foreground(scheme))
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.glassTint(scheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Theme.border(scheme).opacity(0.6), lineWidth: 1)
+                )
+        }
+    }
+}
+
 private struct ModelBucket: Identifiable {
     let id: String
     let count: Int
@@ -293,6 +327,39 @@ struct ModelsPage: View {
                     )
                     .foregroundColor(Theme.foreground(scheme))
                     .frame(maxWidth: 180)
+                }
+
+                GlassDivider()
+
+                // Reasoning effort. Only sent when a value is chosen: models that
+                // do not accept it reject the whole request instead of ignoring it.
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("推理档位")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(upstream.reasoningEffort.isEmpty
+                             ? "不传 reasoning_effort，由上游默认"
+                             : "请求体带 reasoning_effort: \(upstream.reasoningEffort)")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Picker("", selection: Binding(
+                        get: { upstream.reasoningEffort },
+                        set: { v in
+                            upstream.reasoningEffort = v
+                            upstream.save()
+                        }
+                    )) {
+                        Text("不传").tag("")
+                        Text("低").tag("low")
+                        Text("中").tag("medium")
+                        Text("高").tag("high")
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
 
                 Button {
@@ -955,10 +1022,36 @@ struct DisguisePage: View {
 
                 GlassDivider()
 
-                fieldRowLocal("自定义 User-Agent", text: Binding(
-                    get: { identity.customUA },
-                    set: { identity.customUA = $0; identity.save() }
-                ), placeholder: "留空 = 按档位自动生成")
+                GlassDivider()
+
+                Toggle(isOn: Binding(
+                    get: { upstream.allowModelTraining },
+                    set: { on in
+                        upstream.allowModelTraining = on
+                        upstream.save()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("允许上游用对话做模型优化")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(Theme.foreground(scheme))
+                        Text(upstream.allowModelTraining
+                             ? "X-Private-Data: false —— 主动放开"
+                             : "X-Private-Data: true —— 默认拒绝，同官方桌面端")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(upstream.allowModelTraining ? Theme.warning : Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                FieldRow(
+                    label: "自定义 User-Agent",
+                    text: Binding(
+                        get: { identity.customUA },
+                        set: { identity.customUA = $0; identity.save() }
+                    ),
+                    placeholder: "留空 = 按档位自动生成"
+                )
             }
 
             PanelCard(title: "下一个请求会带什么", icon: "doc.text.magnifyingglass") {
@@ -1022,28 +1115,6 @@ struct DisguisePage: View {
         }
     }
 
-    private func fieldRowLocal(_ label: String, text: Binding<String>, placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundColor(Theme.muted(scheme))
-            TextField(placeholder, text: text)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(Theme.foreground(scheme))
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.glassTint(scheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Theme.border(scheme).opacity(0.6), lineWidth: 1)
-                )
-        }
-    }
 }
 
 // MARK: - 密钥
@@ -1125,6 +1196,18 @@ struct KeysPage: View {
                     Spacer()
                 }
 
+                FieldRow(
+                    label: "密钥备注",
+                    text: Binding(
+                        get: { settings.keyNote },
+                        set: { v in
+                            settings.keyNote = v
+                            settings.save()
+                        }
+                    ),
+                    placeholder: "例如：Mac 上的编辑器 / 备用"
+                )
+
                 Text("改密钥后，正在用旧密钥的客户端会立刻连不上，需要同步更新。")
                     .font(.system(size: 10))
                     .foregroundColor(Theme.muted(scheme))
@@ -1158,6 +1241,7 @@ struct RuntimeLogPage: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var copiedAll = false
+    @State private var filter = 0
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1186,7 +1270,17 @@ struct RuntimeLogPage: View {
 
                 GlassDivider()
 
-                if engine.logs.isEmpty {
+                Picker("", selection: $filter) {
+                    Text("全部").tag(0)
+                    Text("仅错误").tag(1)
+                    Text("仅上游").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                GlassDivider()
+
+                if filteredLogs.isEmpty {
                     EmptyHint(
                         symbol: "doc.text.magnifyingglass",
                         title: "还没有日志",
@@ -1194,7 +1288,7 @@ struct RuntimeLogPage: View {
                     )
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(Array(engine.logs.suffix(200).enumerated()), id: \.offset) { _, line in
+                        ForEach(Array(filteredLogs.suffix(200).enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundColor(lineColor(line))
@@ -1204,6 +1298,20 @@ struct RuntimeLogPage: View {
                     }
                 }
             }
+        }
+    }
+
+    private var filteredLogs: [String] {
+        switch filter {
+        case 1:
+            return engine.logs.filter {
+                $0.contains("失败") || $0.contains("错误") || $0.contains("error")
+                    || $0.contains("401") || $0.contains("403")
+            }
+        case 2:
+            return engine.logs.filter { $0.contains("上游") }
+        default:
+            return engine.logs
         }
     }
 
