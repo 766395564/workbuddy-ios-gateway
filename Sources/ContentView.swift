@@ -200,8 +200,12 @@ struct ContentView: View {
                 }
         )
         .onAppear {
-            if settings.autoStart && !engine.isRunning { engine.start() }
-            if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+            // Master switch wins: a disabled gateway must not come back to life
+            // just because the app was reopened.
+            if settings.gatewayEnabled {
+                if settings.autoStart && !engine.isRunning { engine.start() }
+                if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+            }
             // A pool entry beats an empty manual config: someone who added an
             // account expects it to be the one in use on next launch.
             if upstream.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -212,7 +216,7 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { phase in
             settings.save()
-            if phase == .active {
+            if phase == .active && settings.gatewayEnabled {
                 if settings.autoStart && !engine.isRunning { engine.start() }
                 if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
             }
@@ -284,7 +288,7 @@ struct ContentView: View {
                     .foregroundColor(Theme.foreground(scheme))
                 if engine.isRunning {
                     Text("已运行 \(engine.uptimeText)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.muted(scheme))
                 }
             }
@@ -353,8 +357,8 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.2.0 · 本地 iOS")
-                    .font(.system(size: 11))
+                Text("v1.3.0 · 本地 iOS")
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
             .padding(.horizontal, 22)
@@ -387,7 +391,7 @@ struct ContentView: View {
                     .fill(engine.isRunning ? Theme.success : Theme.danger)
                     .frame(width: 6, height: 6)
                 Text(engine.isRunning ? "服务正常" : "服务已停")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
                 Spacer()
                 Text("一念花开")
@@ -477,6 +481,52 @@ struct ContentView: View {
 
     private var overviewPage: some View {
         VStack(spacing: 12) {
+            // 总开关。放在最顶部且字号最大，因为它是"这个 App 现在到底在不在
+            // 工作"的唯一权威答案。关掉 = 监听停 + 保活停 + 不再发上游请求。
+            PanelCard {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(settings.gatewayEnabled ? "网关已启用" : "网关已关闭")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(settings.gatewayEnabled
+                                             ? Theme.foreground(scheme)
+                                             : Theme.muted(scheme))
+                        Text(settings.gatewayEnabled
+                             ? "服务在监听，客户端可以连接"
+                             : "监听已停、保活已停，不消耗电量")
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.muted(scheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { settings.gatewayEnabled },
+                        set: { setGatewayEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .scaleEffect(1.1)
+                }
+
+                if settings.gatewayEnabled {
+                    GlassDivider()
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(engine.isRunning ? Theme.success : Theme.warning)
+                            .frame(width: 6, height: 6)
+                        Text(engine.isRunning ? "运行中 \(engine.uptimeText)" : "启动中…")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Theme.muted(scheme))
+                        Spacer()
+                        Text(":\(engine.appliedPort)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(Theme.muted(scheme))
+                        if keepAlive.isActive {
+                            TagChip(text: "保活", color: Theme.teal)
+                        }
+                    }
+                }
+            }
+
             PanelCard {
                 HStack(spacing: 8) {
                     Text("服务状态")
@@ -518,14 +568,14 @@ struct ContentView: View {
 
                 if !engine.lastError.isEmpty {
                     Text(engine.lastError)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.danger)
                 }
             }
 
             PanelCard {
                 Text("Base URL")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
                 HStack(spacing: 8) {
                     Text(engine.baseURL)
@@ -539,7 +589,7 @@ struct ContentView: View {
                 if let first = engine.lanAddresses.first {
                     Divider().opacity(0.3)
                     Text("局域网 · 手机连同一 WiFi 时用这个")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.muted(scheme))
                     HStack(spacing: 8) {
                         Text("http://\(first):\(engine.appliedPort)/v1")
@@ -556,7 +606,7 @@ struct ContentView: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 10))
                     Text("OpenAI 兼容 · API Key 任意值 · /v1/models · /v1/chat/completions")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundColor(Theme.muted(scheme))
@@ -586,7 +636,7 @@ struct ContentView: View {
                 .glassButton()
 
                 Text(engine.upstreamStatus)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -609,11 +659,11 @@ struct ContentView: View {
                 Text(keepAlive.isActive
                      ? "静音音频循环中，App 可后台常驻"
                      : "未激活，切到后台约 30 秒会被挂起")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(keepAlive.isActive ? Theme.success : Theme.muted(scheme))
                 if !keepAlive.lastError.isEmpty {
                     Text(keepAlive.lastError)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.danger)
                 }
             }
@@ -626,7 +676,7 @@ struct ContentView: View {
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .foregroundColor(Theme.foreground(scheme))
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundColor(Theme.muted(scheme))
         }
         .frame(maxWidth: .infinity)
@@ -669,7 +719,7 @@ struct ContentView: View {
                 }
 
                 Text(accounts.summary)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundColor(accounts.active == nil ? Theme.muted(scheme) : Theme.success)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -687,7 +737,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                         Text("添加账号")
                             .font(.system(size: 13, weight: .medium))
                     }
@@ -712,7 +762,7 @@ struct ContentView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Theme.foreground(scheme))
                     Text("点上面的「添加账号」，填入你自己账号的 accessToken 与 deviceToken。凭据只落在本机的 UserDefaults 里，不进仓库、不上传。")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.muted(scheme))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -732,7 +782,7 @@ struct ContentView: View {
                 .foregroundColor(Theme.foreground(scheme))
 
                 Text("它不会生成身份、不改设备指纹、不把同一个账号伪装成多台设备。切换只影响本地网关用哪套令牌转发。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -813,7 +863,7 @@ struct ContentView: View {
                     startEditing(a)
                 } label: {
                     Text("编辑")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(Theme.glassTint(scheme)))
@@ -825,7 +875,7 @@ struct ContentView: View {
                     testAccount(a)
                 } label: {
                     Text(testingID == a.id ? "测试中…" : "测试")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(Theme.glassTint(scheme)))
@@ -840,7 +890,7 @@ struct ContentView: View {
                     pendingDelete = a
                 } label: {
                     Text("删除")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .foregroundColor(Theme.danger)
@@ -856,7 +906,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack {
                 Button("取消") { closeEditor() }
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 14))
                     .foregroundColor(Theme.muted(scheme))
 
                 Spacer()
@@ -894,7 +944,7 @@ struct ContentView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Theme.foreground(scheme))
                         Text("只存本机。两段都要填，上游只认 Bearer 会回 401。")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -907,10 +957,10 @@ struct ContentView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("启用")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 13.5))
                                     .foregroundColor(Theme.foreground(scheme))
                                 Text("停用的账号不会参与切换")
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 11))
                                     .foregroundColor(Theme.muted(scheme))
                             }
                             Spacer()
@@ -923,9 +973,9 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: showSecretHint ? "eye.slash" : "eye")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                             Text(showSecretHint ? "隐藏令牌长度" : "查看令牌长度")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                         }
                         .foregroundColor(Theme.muted(scheme))
                     }
@@ -959,14 +1009,14 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack {
                 Button("关闭") { closeLogin() }
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 14))
                     .foregroundColor(Theme.muted(scheme))
                 Spacer()
                 Text("登录 WorkBuddy")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Spacer()
-                Text("关闭").font(.system(size: 13.5)).opacity(0)
+                Text("关闭").font(.system(size: 14)).opacity(0)
             }
             .padding(.horizontal, 16)
             .frame(height: 52)
@@ -977,7 +1027,7 @@ struct ContentView: View {
                     .fill(loginTint)
                     .frame(width: 6, height: 6)
                 Text(login.message)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -989,7 +1039,7 @@ struct ContentView: View {
                             Image(systemName: showQR ? "safari" : "qrcode")
                                 .font(.system(size: 10, weight: .semibold))
                             Text(showQR ? "网页登录" : "二维码")
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11))
                         }
                         .foregroundColor(Theme.accent)
                     }
@@ -1012,7 +1062,7 @@ struct ContentView: View {
             VStack(spacing: 14) {
                 ProgressView()
                 Text(login.phase == .requesting ? "正在获取授权地址…" : "准备中")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundColor(Theme.muted(scheme))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1040,7 +1090,7 @@ struct ContentView: View {
                     VStack(spacing: 3) {
                         if !out.nickname.isEmpty {
                             Text(out.nickname)
-                                .font(.system(size: 13))
+                                .font(.system(size: 13.5))
                                 .foregroundColor(Theme.foreground(scheme))
                         }
                         Text(out.domain)
@@ -1068,7 +1118,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Text(login.message)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundColor(Theme.muted(scheme))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1088,7 +1138,7 @@ struct ContentView: View {
                 .frame(maxWidth: 250, maxHeight: 250)
 
             Text("用微信或相机扫这个码，同样能完成登录")
-                .font(.system(size: 11.5))
+                .font(.system(size: 12))
                 .foregroundColor(Theme.muted(scheme))
 
             GlassDivider()
@@ -1227,7 +1277,7 @@ struct ContentView: View {
                     )
                 }
                 Text(engine.upstreamStatus)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundColor(engine.upstreamOk ? Theme.success : Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -1237,7 +1287,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "bolt.horizontal.circle")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                         Text("测试连接")
                             .font(.system(size: 13, weight: .medium))
                     }
@@ -1261,7 +1311,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Text("只存本机，不进仓库")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
 
                 Divider().opacity(0.3)
@@ -1273,9 +1323,9 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 5) {
                         Image(systemName: upstream.isConfigured ? "checkmark.shield" : "exclamationmark.shield")
-                            .font(.system(size: 10.5))
-                        Text(upstream.statusSummary)
                             .font(.system(size: 11))
+                        Text(upstream.statusSummary)
+                            .font(.system(size: 11.5))
                     }
                     .foregroundColor(upstream.isConfigured ? Theme.success : Theme.warning)
 
@@ -1303,7 +1353,7 @@ struct ContentView: View {
                         .foregroundColor(Theme.foreground(scheme))
                     Spacer()
                     Text(engine.upstreamOk ? "上游 \(engine.upstreamModels.count) 个" : "占位")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.muted(scheme))
                 }
 
@@ -1323,7 +1373,7 @@ struct ContentView: View {
 
                 if !engine.upstreamOk {
                     Text("配好凭据并测试连接后，这里换成真实清单。")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.muted(scheme))
                 }
             }
@@ -1335,7 +1385,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if engine.lastRawEvents.isEmpty {
                             Text("还没有发起过对话")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundColor(Theme.muted(scheme))
                         } else {
                             ForEach(Array(engine.lastRawEvents.enumerated()), id: \.offset) { _, line in
@@ -1361,7 +1411,7 @@ struct ContentView: View {
     private func fieldRow(_ label: String, text: Binding<String>, mono: Bool = false, placeholder: String = "") -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundColor(Theme.muted(scheme))
             TextField(placeholder, text: text)
                 .font(mono ? .system(size: 12, design: .monospaced) : .system(size: 13))
@@ -1385,7 +1435,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(label)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
                 Spacer()
                 Text(UpstreamConfig.mask(text.wrappedValue))
@@ -1421,14 +1471,14 @@ struct ContentView: View {
                         .foregroundColor(Theme.foreground(scheme))
                     Spacer()
                     Button("清空") { engine.clearLogs() }
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundColor(Theme.accent)
                         .glassButton()
                 }
                 Divider().opacity(0.3)
                 if engine.logs.isEmpty {
                     Text("暂无请求")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundColor(Theme.muted(scheme))
                 } else {
                     ForEach(Array(engine.logs.suffix(80).enumerated()), id: \.offset) { _, line in
@@ -1476,7 +1526,7 @@ struct ContentView: View {
                             .foregroundColor(stateColor(item.state))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.name)
-                                .font(.system(size: 12.5))
+                                .font(.system(size: 13))
                                 .foregroundColor(Theme.foreground(scheme))
                             if !item.detail.isEmpty {
                                 Text(item.detail)
@@ -1529,7 +1579,7 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 Text("切换立即生效")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
 
@@ -1542,10 +1592,10 @@ struct ContentView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("启动时自动开服务")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text(settings.autoStart ? "进 App 即监听" : "需要手动点「启动」")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(Theme.muted(scheme))
                     }
                     Spacer()
@@ -1563,7 +1613,7 @@ struct ContentView: View {
 
                 HStack {
                     Text("端口")
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5))
                         .foregroundColor(Theme.muted(scheme))
                     Spacer()
                     TextField("端口", value: Binding(
@@ -1588,7 +1638,7 @@ struct ContentView: View {
                     Text(engine.isRunning
                          ? "正在监听 \(engine.appliedPort)"
                          : "服务未运行")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(engine.isRunning ? Theme.success : Theme.muted(scheme))
                     Spacer()
                     if engine.portNeedsRestart {
@@ -1619,7 +1669,7 @@ struct ContentView: View {
 
                 HStack {
                     Text("日志条数")
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5))
                         .foregroundColor(Theme.muted(scheme))
                     Spacer()
                     TextField("条数", value: Binding(
@@ -1637,7 +1687,7 @@ struct ContentView: View {
                     .frame(width: 84)
                 }
                 Text("保留最近 \(engine.logLimit) 条 · 改动立即裁剪，无需重启")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundColor(Theme.muted(scheme))
             }
 
@@ -1645,12 +1695,12 @@ struct ContentView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("后台保活")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundColor(Theme.foreground(scheme))
                         Text(keepAlive.isActive
                              ? "静音音频循环中，可后台常驻"
                              : "未激活，切后台约 30 秒被挂起")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11))
                             .foregroundColor(keepAlive.isActive ? Theme.success : Theme.muted(scheme))
                     }
                     Spacer()
@@ -1665,7 +1715,7 @@ struct ContentView: View {
                 }
                 if !keepAlive.lastError.isEmpty {
                     Text(keepAlive.lastError)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11))
                         .foregroundColor(Theme.danger)
                 }
             }
@@ -1704,7 +1754,7 @@ struct ContentView: View {
                         goto(.upstream)
                     } label: {
                         Text("手动编辑")
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(Capsule().fill(Theme.glassTint(scheme)))
@@ -1721,7 +1771,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.2.0")
+                keyValue("版本", "1.3.0")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
@@ -1748,7 +1798,7 @@ struct ContentView: View {
     private func keyValue(_ k: String, _ v: String, mono: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(k)
-                .font(.system(size: 13))
+                .font(.system(size: 13.5))
                 .foregroundColor(Theme.muted(scheme))
             Spacer(minLength: 10)
             Text(v)
@@ -1759,6 +1809,31 @@ struct ContentView: View {
     }
 
     private func toggleServer() {
-        if engine.isRunning { engine.stop() } else { engine.start() }
+        if engine.isRunning {
+            engine.stop()
+            // Stopping the listener without stopping keep-alive leaves the app
+            // awake and draining battery while the UI says "已停止". Stop both.
+            keepAlive.stop()
+        } else {
+            engine.start()
+            if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+        }
+    }
+
+    /// Single entry point for the master switch.
+    ///
+    /// Off means: listener stopped, keep-alive stopped, no upstream requests.
+    /// On restores whatever the individual switches say, so the master switch
+    /// never silently overrides 自动启动 or 保活.
+    private func setGatewayEnabled(_ on: Bool) {
+        settings.gatewayEnabled = on
+        settings.save()
+        if on {
+            if !engine.isRunning { engine.start() }
+            if settings.keepAliveEnabled && !keepAlive.isActive { keepAlive.start() }
+        } else {
+            engine.stop()
+            keepAlive.stop()
+        }
     }
 }
