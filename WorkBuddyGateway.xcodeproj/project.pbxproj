@@ -10,12 +10,18 @@
 		AA00000000000000000001 /* WorkBuddyGatewayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000001 /* WorkBuddyGatewayApp.swift */; };
 		AA00000000000000000002 /* GatewayEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000002 /* GatewayEngine.swift */; };
 		AA00000000000000000003 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000003 /* ContentView.swift */; };
+		AA00000000000000000006 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000006 /* Theme.swift */; };
+		AA00000000000000000007 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000007 /* AppSettings.swift */; };
+		AA00000000000000000008 /* KeepAliveAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000008 /* KeepAliveAudio.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		BB00000000000000000001 /* WorkBuddyGatewayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBuddyGatewayApp.swift; sourceTree = "<group>"; };
 		BB00000000000000000002 /* GatewayEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayEngine.swift; sourceTree = "<group>"; };
 		BB00000000000000000003 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		BB00000000000000000006 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		BB00000000000000000007 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		BB00000000000000000008 /* KeepAliveAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAliveAudio.swift; sourceTree = "<group>"; };
 		BB00000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000005 /* WorkBuddyGateway.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WorkBuddyGateway.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -45,6 +51,9 @@
 				BB00000000000000000001 /* WorkBuddyGatewayApp.swift */,
 				BB00000000000000000002 /* GatewayEngine.swift */,
 				BB00000000000000000003 /* ContentView.swift */,
+				BB00000000000000000006 /* Theme.swift */,
+				BB00000000000000000007 /* AppSettings.swift */,
+				BB00000000000000000008 /* KeepAliveAudio.swift */,
 				BB00000000000000000004 /* Info.plist */,
 			);
 			path = Sources;
@@ -129,6 +138,9 @@
 				AA00000000000000000001 /* WorkBuddyGatewayApp.swift in Sources */,
 				AA00000000000000000002 /* GatewayEngine.swift in Sources */,
 				AA00000000000000000003 /* ContentView.swift in Sources */,
+				AA00000000000000000006 /* Theme.swift in Sources */,
+				AA00000000000000000007 /* AppSettings.swift in Sources */,
+				AA00000000000000000008 /* KeepAliveAudio.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -185,7 +197,6 @@
 		F100000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
@@ -196,7 +207,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -208,7 +219,6 @@
 		F100000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
@@ -219,7 +229,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.workbuddy.gateway;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
