@@ -77,7 +77,10 @@ final class GatewayEngine: ObservableObject {
             self?.runChat(model: model, messages: messages, reply: reply)
         }
         s.modelProvider = { [weak self] in
-            self?.openAIModelList() ?? GatewayEngine.modelList
+            guard let self = self else {
+                return GatewayEngine.modelListJSON(GatewayEngine.availableModels)
+            }
+            return self.openAIModelList()
         }
         s.upstreamConfigured = upstreamConfig.isConfigured
         s.start()
@@ -156,9 +159,48 @@ final class GatewayEngine: ObservableObject {
 
     private func openAIModelList() -> [[String: Any]] {
         let ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
-        return ids.map { id in
+        return GatewayEngine.modelListJSON(ids)
+    }
+
+    // MARK: - OpenAI response shaping
+
+    static func modelListJSON(_ ids: [String]) -> [[String: Any]] {
+        ids.map { id in
             ["id": id, "object": "model", "owned_by": "workbuddy", "created": 1700000000]
         }
+    }
+
+    static func chatBody(model: String, text: String, usage: [String: Any]?) -> [String: Any] {
+        var u: [String: Any] = ["prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0]
+        if let usage = usage {
+            for (k, v) in usage where u[k] == nil { u[k] = v }
+            // Upstream uses camelCase in places; mirror the common aliases.
+            if let p = usage["prompt_tokens"] ?? usage["promptTokens"] { u["prompt_tokens"] = p }
+            if let c = usage["completion_tokens"] ?? usage["completionTokens"] { u["completion_tokens"] = c }
+            if let t = usage["total_tokens"] ?? usage["totalTokens"] { u["total_tokens"] = t }
+        }
+        return [
+            "id": "chatcmpl-\(Int(Date().timeIntervalSince1970))-\(Int.random(in: 100...999))",
+            "object": "chat.completion",
+            "created": Int(Date().timeIntervalSince1970),
+            "model": model,
+            "choices": [[
+                "index": 0,
+                "message": ["role": "assistant", "content": text],
+                "finish_reason": "stop"
+            ]],
+            "usage": u
+        ]
+    }
+
+    static func errorBody(_ message: String) -> [String: Any] {
+        [
+            "error": [
+                "message": message,
+                "type": "upstream_error",
+                "code": "upstream_unavailable"
+            ]
+        ]
     }
 
     func stop() {
@@ -468,41 +510,6 @@ final class HTTPServer {
     }
 
     // MARK: responses
-
-    // MARK: - OpenAI response shaping
-
-    static func chatBody(model: String, text: String, usage: [String: Any]?) -> [String: Any] {
-        var u: [String: Any] = ["prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0]
-        if let usage = usage {
-            for (k, v) in usage where u[k] == nil { u[k] = v }
-            // Upstream uses camelCase in places; mirror the common aliases.
-            if let p = usage["prompt_tokens"] ?? usage["promptTokens"] { u["prompt_tokens"] = p }
-            if let c = usage["completion_tokens"] ?? usage["completionTokens"] { u["completion_tokens"] = c }
-            if let t = usage["total_tokens"] ?? usage["totalTokens"] { u["total_tokens"] = t }
-        }
-        return [
-            "id": "chatcmpl-\(Int(Date().timeIntervalSince1970))-\(Int.random(in: 100...999))",
-            "object": "chat.completion",
-            "created": Int(Date().timeIntervalSince1970),
-            "model": model,
-            "choices": [[
-                "index": 0,
-                "message": ["role": "assistant", "content": text],
-                "finish_reason": "stop"
-            ]],
-            "usage": u
-        ]
-    }
-
-    static func errorBody(_ message: String) -> [String: Any] {
-        [
-            "error": [
-                "message": message,
-                "type": "upstream_error",
-                "code": "upstream_unavailable"
-            ]
-        ]
-    }
 
     private static let modelList: [[String: Any]] = [
         ["id": "hy4flash-free",       "object": "model", "owned_by": "workbuddy", "created": 1700000000],
