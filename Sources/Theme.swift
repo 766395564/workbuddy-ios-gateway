@@ -1,51 +1,65 @@
 import SwiftUI
 
-/// Design tokens mirrored from the WorkBuddy2API web panel, extended with a
-/// "liquid glass" surface system.
+/// Design tokens for the gateway panel, built around a four-layer glass surface.
 ///
-/// The glass look is built from four stacked layers, because a single
-/// `.ultraThinMaterial` fill reads as flat grey on both light and dark:
+/// Why four layers: a single `.ultraThinMaterial` fill reads as flat grey on
+/// both light and dark — the first build proved it. Glass needs a tint wash to
+/// pull the blur toward the panel hue, a gradient rim (bright top, dark bottom)
+/// to fake an edge, and two shadows (contact + coloured ambient) to lift it off
+/// the background.
 ///
-///   1. `.ultraThinMaterial`  — real backdrop blur, keeps motion behind cards
-///   2. a tint wash           — pushes the blur toward the panel's hue
-///   3. a gradient hairline   — bright top edge, dark bottom edge (the "rim")
-///   4. two shadows           — contact shadow + coloured ambient glow
+/// Colour balance rules kept throughout:
+///   - the background is cool and desaturated, so accent colour reads as accent
+///   - cards are *lighter* than the background in light mode and *darker with a
+///     blue cast* in dark mode, never neutral grey
+///   - body text uses `foreground` (near-black / near-white); `muted` is only
+///     for labels, and is dark enough to stay above 4.5:1 on the card
 ///
-/// Everything here stays within iOS 15 APIs: no `glassEffect`, no mesh
-/// gradients, no `.scrollTransition`.
+/// Everything stays within iOS 15 APIs: no `glassEffect`, no mesh gradients,
+/// no `.scrollTransition`.
 enum Theme {
 
     // MARK: - colors
 
-    static let accent  = Color(hex: 0x3987E5)   // oklch(62.04% .195 253.83)
-    static let success = Color(hex: 0x1BAF7A)   // oklch(73.29% .1935 150.81)
-    static let warning = Color(hex: 0xEDA100)   // oklch(78.19% .1585 72.33)
-    static let danger  = Color(hex: 0xE34948)   // oklch(65.32% .2328 25.74)
+    static let accent  = Color(hex: 0x3B8AF0)   // primary action
+    static let success = Color(hex: 0x17B582)
+    static let warning = Color(hex: 0xF0A000)
+    static let danger  = Color(hex: 0xE8494A)
 
-    /// Secondary accent used by the background aurora only.
-    static let violet = Color(hex: 0x7C5CFF)
-    static let teal   = Color(hex: 0x2FD3C0)
+    /// Secondary hues, used by the aurora background and data visualisation.
+    static let violet = Color(hex: 0x7B5CFF)
+    static let teal   = Color(hex: 0x22C7B8)
+    static let pink   = Color(hex: 0xF05A8E)
 
     // MARK: - adaptive base
 
     static func background(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x16181F) : Color(hex: 0xF4F6FA)
+        s == .dark ? Color(hex: 0x10131A) : Color(hex: 0xEDF1F8)
     }
 
+    /// Opaque fallback surface. Cards use the material stack, this is for areas
+    /// that must occlude (drawer, sheets).
     static func surface(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x232732) : Color.white
+        s == .dark ? Color(hex: 0x1B1F2A) : Color.white
     }
 
     static func border(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x343A47) : Color(hex: 0xE6EAF1)
+        s == .dark ? Color(hex: 0x2C3342) : Color(hex: 0xDCE3EF)
     }
 
     static func foreground(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0xF5F6F9) : Color(hex: 0x111114)
+        s == .dark ? Color(hex: 0xF2F4F9) : Color(hex: 0x10131A)
     }
 
+    /// Secondary text. Kept dark enough to hold contrast on a tinted card —
+    /// the previous value washed out to near-invisible in light mode.
     static func muted(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0xADB2BE) : Color(hex: 0x6F6F78)
+        s == .dark ? Color(hex: 0x9BA3B4) : Color(hex: 0x5C6470)
+    }
+
+    /// Tertiary text for hints that sit *on* the background, not on a card.
+    static func faint(_ s: ColorScheme) -> Color {
+        s == .dark ? Color(hex: 0x6E7789) : Color(hex: 0x8A929F)
     }
 
     // MARK: - glass layers
@@ -53,16 +67,16 @@ enum Theme {
     /// Tint wash laid over the material so a card never reads as neutral grey.
     static func glassTint(_ s: ColorScheme) -> Color {
         s == .dark
-            ? Color.white.opacity(0.085)
-            : Color.white.opacity(0.72)
+            ? Color.white.opacity(0.072)
+            : Color.white.opacity(0.78)
     }
 
-    /// Rim highlight: brighter than the fill at the top, fading out downward.
+    /// Rim highlight: bright at the top, dark at the bottom — the edge.
     static func glassRim(_ s: ColorScheme) -> LinearGradient {
         LinearGradient(
             colors: s == .dark
-                ? [Color.white.opacity(0.34), Color.white.opacity(0.06), Color.black.opacity(0.16)]
-                : [Color.white.opacity(0.95), Color.white.opacity(0.35), Color.black.opacity(0.05)],
+                ? [Color.white.opacity(0.34), Color.white.opacity(0.06), Color.black.opacity(0.22)]
+                : [Color.white.opacity(0.98), Color.white.opacity(0.40), Color.black.opacity(0.06)],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -72,8 +86,8 @@ enum Theme {
     static func glassSheen(_ s: ColorScheme) -> LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(s == .dark ? 0.20 : 0.55),
-                Color.white.opacity(0.0),
+                Color.white.opacity(s == .dark ? 0.20 : 0.58),
+                Color.white.opacity(0.02),
                 Color.white.opacity(0.0)
             ],
             startPoint: .topLeading,
@@ -82,17 +96,18 @@ enum Theme {
     }
 
     static func glassShadow(_ s: ColorScheme) -> Color {
-        s == .dark ? Color.black.opacity(0.42) : Color.black.opacity(0.08)
+        s == .dark ? Color.black.opacity(0.50) : Color(hex: 0x1B2A4A).opacity(0.10)
     }
 
+    /// Coloured ambient glow under a card. This is what stops light mode from
+    /// looking like flat paper.
     static func glassGlow(_ s: ColorScheme) -> Color {
-        (s == .dark ? accent : violet).opacity(s == .dark ? 0.16 : 0.10)
+        (s == .dark ? accent : violet).opacity(s == .dark ? 0.22 : 0.13)
     }
 
-    /// Corner radius used by every glass surface. One value keeps the rhythm
-    /// consistent as cards stack.
     static let cardRadius: CGFloat = 22
     static let pillRadius: CGFloat = 14
+    static let tileRadius: CGFloat = 16
 }
 
 extension Color {
@@ -111,10 +126,10 @@ extension Color {
 
 /// Slow-drifting colour blobs behind everything.
 ///
-/// Two circles move on a long, out-of-phase loop (24 s and 31 s) so the motion
-/// never resolves into a visible cycle. Animation is driven by a single
-/// `@State` flag rather than a timer: when the view is not on screen the
-/// animation pauses, which matters because this app is meant to run for days.
+/// Four circles on long, mutually out-of-phase loops (26 s / 31 s / 22 s) so the
+/// motion never resolves into a visible cycle. Animation is driven by a single
+/// `@State` flag rather than a timer: when the view is off screen the animation
+/// pauses, which matters because this app is meant to run for days.
 struct LiquidBackground: View {
     @Environment(\.colorScheme) private var scheme
     var animated: Bool = true
@@ -131,33 +146,41 @@ struct LiquidBackground: View {
 
                 blob(
                     color: scheme == .dark ? Theme.accent : Theme.violet,
-                    opacity: scheme == .dark ? 0.38 : 0.24,
-                    size: max(w, h) * 0.95,
-                    x: w * (0.18 + 0.10 * drift),
-                    y: h * (0.10 + 0.05 * drift)
+                    opacity: scheme == .dark ? 0.34 : 0.26,
+                    size: max(w, h) * 1.02,
+                    x: w * (0.16 + 0.10 * drift),
+                    y: h * (0.08 + 0.05 * drift)
                 )
 
                 blob(
                     color: scheme == .dark ? Theme.violet : Theme.teal,
-                    opacity: scheme == .dark ? 0.32 : 0.18,
-                    size: max(w, h) * 0.85,
-                    x: w * (0.86 - 0.12 * drift),
-                    y: h * (0.34 + 0.08 * drift)
+                    opacity: scheme == .dark ? 0.30 : 0.20,
+                    size: max(w, h) * 0.86,
+                    x: w * (0.88 - 0.12 * drift),
+                    y: h * (0.30 + 0.08 * drift)
                 )
 
                 blob(
                     color: scheme == .dark ? Theme.teal : Theme.accent,
-                    opacity: scheme == .dark ? 0.24 : 0.14,
-                    size: max(w, h) * 0.70,
-                    x: w * (0.42 + 0.16 * drift),
-                    y: h * (0.86 - 0.10 * drift)
+                    opacity: scheme == .dark ? 0.22 : 0.16,
+                    size: max(w, h) * 0.74,
+                    x: w * (0.40 + 0.16 * drift),
+                    y: h * (0.84 - 0.10 * drift)
+                )
+
+                blob(
+                    color: scheme == .dark ? Theme.pink : Theme.pink,
+                    opacity: scheme == .dark ? 0.14 : 0.10,
+                    size: max(w, h) * 0.52,
+                    x: w * (0.10 + 0.06 * drift),
+                    y: h * (0.62 - 0.08 * drift)
                 )
 
                 // Slight vertical dim keeps text legible over the brightest blob.
                 LinearGradient(
                     colors: [
                         Theme.background(scheme).opacity(0.0),
-                        Theme.background(scheme).opacity(scheme == .dark ? 0.42 : 0.30)
+                        Theme.background(scheme).opacity(scheme == .dark ? 0.46 : 0.34)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -165,7 +188,7 @@ struct LiquidBackground: View {
             }
             .onAppear {
                 guard animated else { return }
-                withAnimation(.easeInOut(duration: 24).repeatForever(autoreverses: true)) {
+                withAnimation(.easeInOut(duration: 26).repeatForever(autoreverses: true)) {
                     drift = 1
                 }
             }
@@ -185,7 +208,7 @@ struct LiquidBackground: View {
             )
             .frame(width: size, height: size)
             .position(x: x, y: y)
-            .blur(radius: 42)
+            .blur(radius: 48)
             .blendMode(.plusLighter)
             .allowsHitTesting(false)
     }
@@ -198,22 +221,36 @@ struct PanelCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     var title: String? = nil
     var subtitle: String? = nil
+    var icon: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if title != nil || subtitle != nil {
-                VStack(alignment: .leading, spacing: 3) {
-                    if let title = title {
-                        Text(title)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(Theme.foreground(scheme))
+                HStack(alignment: .top, spacing: 9) {
+                    if let icon = icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                Circle().fill(Theme.accent.opacity(0.12))
+                            )
                     }
-                    if let subtitle = subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.muted(scheme))
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let title = title {
+                            Text(title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Theme.foreground(scheme))
+                        }
+                        if let subtitle = subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 11))
+                                .foregroundColor(Theme.muted(scheme))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
             }
             content
@@ -239,10 +276,97 @@ struct StatusPill: View {
                 Capsule().fill(color.opacity(0.16))
             )
             .overlay(
-                Capsule().stroke(color.opacity(0.28), lineWidth: 0.8)
+                Capsule().stroke(color.opacity(0.30), lineWidth: 0.8)
             )
             .foregroundColor(color)
             .clipShape(Capsule())
+    }
+}
+
+/// Big number + caption. Used on 用量 and 积分 so the two screens share a rhythm.
+struct MetricTile: View {
+    @Environment(\.colorScheme) private var scheme
+    let value: String
+    let label: String
+    var tint: Color = Theme.accent
+    var symbol: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let symbol = symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(tint.opacity(0.9))
+            }
+            Text(value)
+                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .foregroundColor(Theme.foreground(scheme))
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .textSelection(.enabled)
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(Theme.muted(scheme))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
+                .fill(tint.opacity(scheme == .dark ? 0.13 : 0.075))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
+                .strokeBorder(tint.opacity(0.20), lineWidth: 0.8)
+        )
+    }
+}
+
+/// Empty state with an icon, a headline and one explanatory line.
+struct EmptyHint: View {
+    @Environment(\.colorScheme) private var scheme
+    let symbol: String
+    let title: String
+    let detail: String
+    var tint: Color = Theme.accent
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .light))
+                .foregroundColor(tint.opacity(0.65))
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Theme.foreground(scheme))
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.muted(scheme))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .padding(.horizontal, 12)
+    }
+}
+
+/// Compact tag used for model capability / status chips.
+struct TagChip: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+    var color: Color = Theme.accent
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(color.opacity(0.14))
+            )
+            .foregroundColor(color)
     }
 }
 
@@ -265,6 +389,50 @@ struct InfoRow: View {
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
         }
+    }
+}
+
+/// Thin divider that matches the glass palette instead of the default grey.
+struct GlassDivider: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.border(scheme).opacity(0.6))
+            .frame(height: 0.6)
+    }
+}
+
+/// Primary / secondary action capsule used by every screen.
+struct ActionCapsule: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+    var symbol: String? = nil
+    var prominent: Bool = true
+    var tint: Color = Theme.accent
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol = symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            Text(text)
+                .font(.system(size: 12.5, weight: prominent ? .medium : .regular))
+        }
+        .frame(maxWidth: prominent ? .infinity : nil)
+        .padding(.horizontal, prominent ? 0 : 14)
+        .padding(.vertical, prominent ? 10 : 7)
+        .background(
+            Capsule().fill(prominent ? tint.opacity(0.16) : Theme.glassTint(scheme))
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                prominent ? tint.opacity(0.32) : Theme.border(scheme).opacity(0.5),
+                lineWidth: 0.8
+            )
+        )
+        .foregroundColor(prominent ? tint : Theme.foreground(scheme).opacity(0.85))
     }
 }
 
@@ -331,24 +499,16 @@ private struct GlassSurface: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .shadow(
                 color: elevated ? Theme.glassShadow(scheme) : Color.clear,
-                radius: elevated ? 16 : 0,
+                radius: elevated ? 20 : 0,
                 x: 0,
-                y: elevated ? 8 : 0
+                y: elevated ? 10 : 0
             )
             .shadow(
                 color: elevated ? Theme.glassGlow(scheme) : Color.clear,
-                radius: elevated ? 22 : 0,
+                radius: elevated ? 26 : 0,
                 x: 0,
-                y: elevated ? 4 : 0
+                y: elevated ? 6 : 0
             )
-    }
-}
-
-private struct GlassPressable: ViewModifier {
-    /// Kept only so old call sites fail loudly instead of silently: the
-    /// gesture-based press effect broke tap handling, see `glassButton()`.
-    func body(content: Content) -> some View {
-        content
     }
 }
 
