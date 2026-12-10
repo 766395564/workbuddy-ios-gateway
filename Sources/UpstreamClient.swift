@@ -176,6 +176,72 @@ final class UpstreamClient {
         return uid.isEmpty ? "HTTP 200 · \(name)" : "HTTP 200 · \(name)（\(uid)）"
     }
 
+    // MARK: - account / growth endpoints
+
+    /// Generic JSON GET.
+    ///
+    /// Every read-only endpoint on this upstream shares the same shape: attach
+    /// the header set, read status, keep the raw body for diagnostics. Writing
+    /// that once means adding an endpoint is one line, and the failure
+    /// vocabulary (401 / 403 / network) stays identical everywhere.
+    func getJSON(_ path: String,
+                 timeout: TimeInterval = 20,
+                 completion: @escaping (ProbeResult) -> Void) {
+        guard let base = config.normalizedBase else {
+            var r = ProbeResult(); r.summary = "上游地址无效"; completion(r); return
+        }
+        var req = URLRequest(url: base.appendingPathComponent(path))
+        req.httpMethod = "GET"
+        req.timeoutInterval = timeout
+        for (k, v) in headers(accept: "application/json") {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            var r = ProbeResult()
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            r.httpStatus = status
+            if let error = error {
+                r.summary = "网络错误：\(error.localizedDescription)"
+            } else if let data = data {
+                r.rawBody = String(data: data, encoding: .utf8) ?? ""
+                r.ok = status == 200
+                switch status {
+                case 200:        r.summary = "HTTP 200"
+                case 401:        r.summary = "HTTP 401 —— 凭据或客户端身份头不被接受"
+                case 403:        r.summary = "HTTP 403 —— 被拒绝"
+                case 404:        r.summary = "HTTP 404 —— 接口不存在（上游改版？）"
+                default:         r.summary = "HTTP \(status)"
+                }
+            } else {
+                r.summary = "空响应"
+            }
+            self?.log("GET /\(path) → \(r.httpStatus) \(r.summary)")
+            completion(r)
+        }.resume()
+    }
+
+    /// `GET /activity/growth` — points breakdown.
+    func fetchGrowth(completion: @escaping (ProbeResult) -> Void) {
+        getJSON("activity/growth", completion: completion)
+    }
+
+    /// `GET /activity/growth/tasks` — task centre list.
+    func fetchTasks(completion: @escaping (ProbeResult) -> Void) {
+        getJSON("activity/growth/tasks", completion: completion)
+    }
+
+    /// `GET /activity/growth/streak` — consecutive check-in days.
+    func fetchStreak(completion: @escaping (ProbeResult) -> Void) {
+        getJSON("activity/growth/streak", completion: completion)
+    }
+
+    /// `GET /api/v1/userinfo` — same endpoint as `probe`, but the caller wants
+    /// the body for the profile card rather than a pass/fail verdict.
+    func fetchUserInfo(completion: @escaping (ProbeResult) -> Void) {
+        getJSON("api/v1/userinfo", completion: completion)
+    }
+
     // MARK: - models
 
     /// `GET /api/remote/v1/models`. Falls back to the local placeholder list
