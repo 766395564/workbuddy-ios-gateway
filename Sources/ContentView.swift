@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var settings: AppSettings
@@ -193,9 +194,9 @@ struct ContentView: View {
                 TextField("端口", value: Binding(
                     get: { Int(engine.port) },
                     set: { newValue in
-                        if let v = newValue, v >= 1024, v <= 65535 {
-                            engine.port = UInt16(v)
-                            settings.port = UInt16(v)
+                        if newValue >= 1024 && newValue <= 65535 {
+                            engine.port = UInt16(newValue)
+                            settings.port = UInt16(newValue)
                         }
                     }
                 ), format: .number)
