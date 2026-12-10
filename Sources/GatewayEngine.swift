@@ -24,18 +24,37 @@ final class GatewayEngine: ObservableObject {
     @Published var lastRawEvents: [String] = []
 
     @Published var port: UInt16
-    private let logLimit: Int
+    /// The port the listener is actually bound to. `port` is the edited value;
+    /// they diverge between typing a new one and restarting, and the UI needs
+    /// both to tell "8787 is live" apart from "9000 is queued".
+    @Published private(set) var appliedPort: UInt16
+    @Published private(set) var logLimit: Int
     private let upstreamConfig: UpstreamConfig
     private var upstream: UpstreamClient?
     private var server: HTTPServer?
 
     init(port: UInt16, logLimit: Int, upstreamConfig: UpstreamConfig = UpstreamConfig()) {
         self.port = port
-        self.logLimit = logLimit
+        self.appliedPort = port
+        self.logLimit = max(20, min(5000, logLimit))
         self.upstreamConfig = upstreamConfig
         self.upstreamModels = GatewayEngine.availableModels
         self.upstream = UpstreamClient(config: upstreamConfig) { [weak self] line in
             DispatchQueue.main.async { self?.appendLog(line) }
+        }
+    }
+
+    /// True when the edited port has not been bound yet.
+    var portNeedsRestart: Bool { port != appliedPort }
+
+    /// Log ring size is editable at runtime; trimming happens immediately so the
+    /// visible list matches the number the settings screen claims.
+    func setLogLimit(_ value: Int) {
+        let clamped = max(20, min(5000, value))
+        guard clamped != logLimit else { return }
+        logLimit = clamped
+        if logs.count > clamped {
+            logs.removeFirst(logs.count - clamped)
         }
     }
 
@@ -66,6 +85,8 @@ final class GatewayEngine: ObservableObject {
                 self.lastError = error
                 if running {
                     self.startedAt = Date()
+                    // Only now is the edited port the live one.
+                    self.appliedPort = self.port
                 } else if !error.isEmpty {
                     self.startedAt = nil
                 }
@@ -157,6 +178,36 @@ final class GatewayEngine: ObservableObject {
         }
     }
 
+    /// Probe one credential set without touching the active selection.
+    ///
+    /// The pool needs per-account testing: "which of my three tokens still
+    /// works" is the whole reason a pool exists. Building a throwaway
+    /// `UpstreamConfig` keeps the live one untouched, and `save()` is never
+    /// called on it, so nothing leaks into UserDefaults.
+    func probeAccount(baseURL: String,
+                      accessToken: String,
+                      deviceToken: String,
+                      userId: String,
+                      completion: @escaping (Bool, String) -> Void) {
+        let tmp = UpstreamConfig()
+        tmp.baseURL = baseURL
+        tmp.accessToken = accessToken
+        tmp.deviceToken = deviceToken
+        tmp.userId = userId
+
+        guard tmp.normalizedBase != nil else {
+            completion(false, "地址无效")
+            return
+        }
+
+        let client = UpstreamClient(config: tmp) { _ in }
+        client.probe { probe in
+            DispatchQueue.main.async {
+                completion(probe.ok, probe.summary)
+            }
+        }
+    }
+
     private func openAIModelList() -> [[String: Any]] {
         let ids = upstreamModels.isEmpty ? GatewayEngine.availableModels : upstreamModels
         return GatewayEngine.modelListJSON(ids)
@@ -210,6 +261,8 @@ final class GatewayEngine: ObservableObject {
         startedAt = nil
     }
 
+    /// Rebind on the current `port`. Callers persist the choice first, so a
+    /// restart that fails still leaves the intended value in settings.
     func restart() {
         stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -219,7 +272,9 @@ final class GatewayEngine: ObservableObject {
 
     // MARK: - derived
 
-    var baseURL: String { "http://127.0.0.1:\(port)/v1" }
+    /// The address clients should actually use — the bound port, not the
+    /// half-typed one in the settings field.
+    var baseURL: String { "http://127.0.0.1:\(appliedPort)/v1" }
 
     /// Models advertised to clients. Placeholder until upstream wiring lands.
     static let availableModels: [String] = [
