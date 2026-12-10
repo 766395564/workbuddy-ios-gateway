@@ -52,6 +52,14 @@ final class UpstreamConfig: ObservableObject {
     /// Fallback upstream model when the client asks for something unknown.
     @Published var defaultModel: String = ""
 
+    /// Model ids hidden from the client-facing `/v1/models` list.
+    ///
+    /// Only affects discovery: a client that names a hidden model explicitly
+    /// still gets a normal answer. Hiding is about not advertising a model, not
+    /// about blocking it — a hard block would surface as a confusing 4xx deep
+    /// inside someone's editor.
+    @Published var hiddenModels: [String] = []
+
     // MARK: - behaviour
 
     /// Seconds to wait for the whole SSE reply to finish before giving up.
@@ -75,6 +83,7 @@ final class UpstreamConfig: ObservableObject {
         static let ideVersion = "upstream.ideVersion"
         static let modelMap = "upstream.modelMap"
         static let defaultModel = "upstream.defaultModel"
+        static let hiddenModels = "upstream.hiddenModels"
         static let replyTimeout = "upstream.replyTimeout"
         static let keepRawEvents = "upstream.keepRawEvents"
     }
@@ -91,6 +100,9 @@ final class UpstreamConfig: ObservableObject {
         ideType        = defaults.string(forKey: Keys.ideType) ?? ideType
         ideVersion     = defaults.string(forKey: Keys.ideVersion) ?? ideVersion
         defaultModel   = defaults.string(forKey: Keys.defaultModel) ?? ""
+        if let h = defaults.array(forKey: Keys.hiddenModels) as? [String] {
+            hiddenModels = h
+        }
         if let m = defaults.dictionary(forKey: Keys.modelMap) as? [String: String] {
             modelMap = m
         }
@@ -116,6 +128,7 @@ final class UpstreamConfig: ObservableObject {
         defaults.set(ideVersion, forKey: Keys.ideVersion)
         defaults.set(modelMap, forKey: Keys.modelMap)
         defaults.set(defaultModel, forKey: Keys.defaultModel)
+        defaults.set(hiddenModels, forKey: Keys.hiddenModels)
         defaults.set(replyTimeout, forKey: Keys.replyTimeout)
         defaults.set(keepRawEvents, forKey: Keys.keepRawEvents)
     }
