@@ -521,19 +521,75 @@ struct EarnPage: View {
                         }
                     }
 
-                    Button { engine.refreshAccountPanels() } label: {
-                        ActionCapsule(
-                            text: engine.extrasState == "加载中…" ? "加载中" : "刷新状态",
-                            symbol: "arrow.triangle.2.circlepath"
+                    GlassDivider()
+
+                    // One tap, one attempt — see `performCheckin`. The button
+                    // shows the server's own reply so "签了但没生效" cannot hide
+                    // behind a generic success state.
+                    Button {
+                        engine.performCheckin()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: engine.checkinBusy ? "clock" : "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(engine.checkinBusy ? "签到中…" : "立即签到")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Theme.pink.opacity(engine.checkinBusy ? 0.10 : 0.18))
                         )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Theme.pink.opacity(0.34), lineWidth: 1)
+                        )
+                        .foregroundColor(Theme.pink)
                     }
                     .glassButton()
-                    .disabled(engine.extrasState == "加载中…")
+                    .disabled(engine.checkinBusy)
+
+                    if !engine.checkinMessage.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: engine.checkinMessage.contains("成功")
+                                  ? "checkmark.seal.fill" : "info.circle")
+                                .font(.system(size: 10))
+                            Text(engine.checkinMessage)
+                                .font(.system(size: 10.5))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundColor(engine.checkinMessage.contains("成功")
+                                         ? Theme.success : Theme.muted(scheme))
+                    }
+
+                    HStack(spacing: 8) {
+                        Spacer()
+                        Button { engine.refreshAccountPanels() } label: {
+                            ActionCapsule(
+                                text: engine.extrasState == "加载中…" ? "加载中" : "刷新状态",
+                                symbol: "arrow.triangle.2.circlepath",
+                                prominent: false
+                            )
+                        }
+                        .glassButton()
+                        .disabled(engine.extrasState == "加载中…")
+                    }
                 }
             }
 
-            PanelCard(title: "为什么没有一键签到", icon: "exclamationmark.triangle") {
-                Text("签到是写操作，需要单独的 POST 接口和幂等处理。没验证过之前不放进 App，免得你以为签了、实际上游拒了，还顺手把连续天数算错。")
+            PanelCard(title: "签到的真实限制", icon: "exclamationmark.triangle") {
+                Text("上游规定「每台设备每日只能签一个号」。这里的设备号按账号稳定派生，不会轮换——轮换就是绕过这条限制。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                GlassDivider()
+                Text("签到走的是独立域名 api.trae.cn，认证方式是 Cloud-IDE-JWT 而不是对话接口的 Bearer。所以它和聊天转发是两条独立的链路，一条挂了不影响另一条。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                GlassDivider()
+                Text("只在你点按钮时执行一次：不排程、不后台重试、不做「连续签到保活」。")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
