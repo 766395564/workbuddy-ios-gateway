@@ -1,0 +1,163 @@
+import Foundation
+import Combine
+
+/// Upstream credentials and endpoint settings.
+///
+/// Kept separate from `AppSettings` on purpose: these values are secrets, and
+/// keeping them in their own store makes it obvious what must never be
+/// committed to the repository.
+///
+/// Everything here is optional until the user pastes a token — the app stays
+/// useful (local listener, self-test, dashboard) without any upstream wiring.
+final class UpstreamConfig: ObservableObject {
+
+    // MARK: - endpoint
+
+    /// Which upstream host to talk to. Trae / WorkBuddy expose the same remote
+    /// API surface on several hostnames; the field stays editable so a change
+    /// on their side does not need a rebuild.
+    @Published var baseURL: String = "https://work.trae.cn"
+
+    // MARK: - credentials
+
+    /// `Authorization: Bearer <accessToken>`
+    @Published var accessToken: String = ""
+
+    /// `X-Device-Token` — the header whose absence produced the 401 in testing.
+    @Published var deviceToken: String = ""
+
+    /// `X-User-Id`. Cosmetic for routing but part of the expected header set.
+    @Published var userId: String = ""
+
+    // MARK: - client identity (descriptive headers only)
+
+    @Published var clientProduct: String = "workbuddy"
+    @Published var clientVersion: String = "1.0.0"
+    @Published var clientPlatform: String = "web"
+    @Published var ideName: String = "workbuddy"
+    @Published var ideType: String = "web"
+    @Published var ideVersion: String = "1.0.0"
+
+    // MARK: - model mapping
+
+    /// Client-facing model id → upstream `model_name`.
+    /// Empty value means "pass the client id through unchanged".
+    @Published var modelMap: [String: String] = [
+        "hy4flash-free":        "",
+        "fast-model":           "",
+        "deepseek-v4.1-flash":  "",
+        "glm-5.2":              ""
+    ]
+
+    /// Fallback upstream model when the client asks for something unknown.
+    @Published var defaultModel: String = ""
+
+    // MARK: - behaviour
+
+    /// Seconds to wait for the whole SSE reply to finish before giving up.
+    @Published var replyTimeout: Double = 180
+
+    /// Keep the raw upstream event stream around for the diagnostics panel.
+    @Published var keepRawEvents: Bool = true
+
+    private let defaults = UserDefaults.standard
+
+    private enum Keys {
+        static let baseURL = "upstream.baseURL"
+        static let accessToken = "upstream.accessToken"
+        static let deviceToken = "upstream.deviceToken"
+        static let userId = "upstream.userId"
+        static let clientProduct = "upstream.clientProduct"
+        static let clientVersion = "upstream.clientVersion"
+        static let clientPlatform = "upstream.clientPlatform"
+        static let ideName = "upstream.ideName"
+        static let ideType = "upstream.ideType"
+        static let ideVersion = "upstream.ideVersion"
+        static let modelMap = "upstream.modelMap"
+        static let defaultModel = "upstream.defaultModel"
+        static let replyTimeout = "upstream.replyTimeout"
+        static let keepRawEvents = "upstream.keepRawEvents"
+    }
+
+    init() {
+        baseURL        = defaults.string(forKey: Keys.baseURL) ?? baseURL
+        accessToken    = defaults.string(forKey: Keys.accessToken) ?? ""
+        deviceToken    = defaults.string(forKey: Keys.deviceToken) ?? ""
+        userId         = defaults.string(forKey: Keys.userId) ?? ""
+        clientProduct  = defaults.string(forKey: Keys.clientProduct) ?? clientProduct
+        clientVersion  = defaults.string(forKey: Keys.clientVersion) ?? clientVersion
+        clientPlatform = defaults.string(forKey: Keys.clientPlatform) ?? clientPlatform
+        ideName        = defaults.string(forKey: Keys.ideName) ?? ideName
+        ideType        = defaults.string(forKey: Keys.ideType) ?? ideType
+        ideVersion     = defaults.string(forKey: Keys.ideVersion) ?? ideVersion
+        defaultModel   = defaults.string(forKey: Keys.defaultModel) ?? ""
+        if let m = defaults.dictionary(forKey: Keys.modelMap) as? [String: String] {
+            modelMap = m
+        }
+        let t = defaults.double(forKey: Keys.replyTimeout)
+        if t >= 10 && t <= 600 { replyTimeout = t }
+        if defaults.object(forKey: Keys.keepRawEvents) != nil {
+            keepRawEvents = defaults.bool(forKey: Keys.keepRawEvents)
+        }
+    }
+
+    /// Persist. Called explicitly — `@Published` observers do not fire during
+    /// `init`, which is the same trap `AppSettings` documents.
+    func save() {
+        defaults.set(baseURL, forKey: Keys.baseURL)
+        defaults.set(accessToken, forKey: Keys.accessToken)
+        defaults.set(deviceToken, forKey: Keys.deviceToken)
+        defaults.set(userId, forKey: Keys.userId)
+        defaults.set(clientProduct, forKey: Keys.clientProduct)
+        defaults.set(clientVersion, forKey: Keys.clientVersion)
+        defaults.set(clientPlatform, forKey: Keys.clientPlatform)
+        defaults.set(ideName, forKey: Keys.ideName)
+        defaults.set(ideType, forKey: Keys.ideType)
+        defaults.set(ideVersion, forKey: Keys.ideVersion)
+        defaults.set(modelMap, forKey: Keys.modelMap)
+        defaults.set(defaultModel, forKey: Keys.defaultModel)
+        defaults.set(replyTimeout, forKey: Keys.replyTimeout)
+        defaults.set(keepRawEvents, forKey: Keys.keepRawEvents)
+    }
+
+    // MARK: - derived
+
+    var isConfigured: Bool {
+        !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !deviceToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && normalizedBase != nil
+    }
+
+    /// Only a missing token counts as fatal; the device token is reported as a
+    /// warning instead so a half-configured install still lets the user test
+    /// and read the resulting 401 rather than staring at a disabled button.
+    var statusSummary: String {
+        if accessToken.isEmpty && deviceToken.isEmpty { return "未配置上游凭据" }
+        if accessToken.isEmpty { return "缺少 accessToken" }
+        if deviceToken.isEmpty { return "缺少 deviceToken（大概率 401）" }
+        return "已配置"
+    }
+
+    var normalizedBase: URL? {
+        var s = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        guard !s.isEmpty else { return nil }
+        if !s.lowercased().hasPrefix("http") { s = "https://" + s }
+        return URL(string: s)
+    }
+
+    /// Map a client model id to the upstream `model_name`.
+    func upstreamModel(for clientModel: String) -> String {
+        if let mapped = modelMap[clientModel], !mapped.isEmpty { return mapped }
+        if !defaultModel.isEmpty { return defaultModel }
+        return clientModel
+    }
+
+    /// Masks secrets for display. Keeps the first and last four characters so
+    /// the user can tell two tokens apart without exposing either.
+    static func mask(_ s: String) -> String {
+        if s.isEmpty { return "—" }
+        if s.count <= 10 { return String(repeating: "•", count: s.count) }
+        return "\(s.prefix(4))…\(s.suffix(4))"
+    }
+}
