@@ -31,12 +31,12 @@ final class UpstreamConfig: ObservableObject {
 
     // MARK: - client identity (descriptive headers only)
 
-    @Published var clientProduct: String = "workbuddy"
-    @Published var clientVersion: String = "1.0.0"
-    @Published var clientPlatform: String = "web"
-    @Published var ideName: String = "workbuddy"
-    @Published var ideType: String = "web"
-    @Published var ideVersion: String = "1.0.0"
+    @Published var clientProduct: String = "WorkBuddy"
+    @Published var clientVersion: String = "5.12.3"
+    @Published var clientPlatform: String = "macos"
+    @Published var ideName: String = "WorkBuddy"
+    @Published var ideType: String = "WorkBuddy"
+    @Published var ideVersion: String = "5.12.3"
 
     // MARK: - model mapping
 
