@@ -51,16 +51,15 @@ enum Theme {
         s == .dark ? Color(hex: 0xF2F4F9) : Color(hex: 0x0D1016)
     }
 
-    /// Secondary text. Was `#6F6F78` then `#5C6470`, both too light once the
-    /// card itself reads near-white at 10–11 pt — this is the value that
-    /// actually holds up in a screenshot on a phone.
+    /// Secondary text. Pushed darker twice: `#6F6F78` washed out, `#5C6470`
+    /// still looked thin at 10–11 pt on a near-white card, this holds up.
     static func muted(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x9BA3B4) : Color(hex: 0x49505C)
+        s == .dark ? Color(hex: 0x9BA3B4) : Color(hex: 0x3A414C)
     }
 
     /// Tertiary text for hints that sit *on* the background, not on a card.
     static func faint(_ s: ColorScheme) -> Color {
-        s == .dark ? Color(hex: 0x6E7789) : Color(hex: 0x6B7382)
+        s == .dark ? Color(hex: 0x6E7789) : Color(hex: 0x5C6470)
     }
 
     // MARK: - glass layers
@@ -231,7 +230,7 @@ struct PanelCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if title != nil || subtitle != nil {
                 HStack(alignment: .top, spacing: 9) {
                     if let icon = icon {
@@ -251,7 +250,7 @@ struct PanelCard<Content: View>: View {
                         }
                         if let subtitle = subtitle {
                             Text(subtitle)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundColor(Theme.muted(scheme))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -261,7 +260,7 @@ struct PanelCard<Content: View>: View {
             }
             content
         }
-        .padding(16)
+        .padding(17)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassSurface()
     }
@@ -311,7 +310,7 @@ struct MetricTile: View {
                 .lineLimit(1)
                 .textSelection(.enabled)
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundColor(Theme.muted(scheme))
                 .lineLimit(1)
         }
@@ -346,7 +345,7 @@ struct EmptyHint: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(Theme.foreground(scheme))
             Text(detail)
-                .font(.system(size: 11))
+                .font(.system(size: 11.5))
                 .foregroundColor(Theme.muted(scheme))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -386,7 +385,7 @@ struct InfoRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5))
                 .foregroundColor(Theme.muted(scheme))
             Spacer(minLength: 12)
             Text(value)
