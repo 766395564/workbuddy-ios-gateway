@@ -28,7 +28,21 @@ struct UsagePage: View {
     @EnvironmentObject var upstream: UpstreamConfig
     @Environment(\.colorScheme) private var scheme
 
-    private var stats: GatewayEngine.UsageStats { engine.usage }
+    /// nil = lifetime total. 1/7/30 = last N calendar days including today.
+    @State private var rangeDays: Int? = nil
+
+    private var stats: GatewayEngine.UsageStats {
+        engine.usage.window(days: rangeDays)
+    }
+
+    private var rangeLabel: String {
+        switch rangeDays {
+        case 1:  return "今天"
+        case 7:  return "近 7 天"
+        case 30: return "近 30 天"
+        default: return "全部"
+        }
+    }
 
     private var buckets: [ModelBucket] {
         stats.byModel
@@ -38,7 +52,16 @@ struct UsagePage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelCard(title: "本地用量", subtitle: "只统计经这台手机转发的请求", icon: "chart.bar.xaxis") {
+            PanelCard(title: "本地用量", subtitle: "只统计经这台手机转发的请求 · \(rangeLabel)", icon: "chart.bar.xaxis") {
+                Picker("", selection: $rangeDays) {
+                    Text("今天").tag(Int?.some(1))
+                    Text("7天").tag(Int?.some(7))
+                    Text("30天").tag(Int?.some(30))
+                    Text("全部").tag(Int?.none)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
                 HStack(spacing: 8) {
                     MetricTile(value: "\(stats.requests)", label: "总请求", symbol: "arrow.up.arrow.down")
                     MetricTile(
@@ -182,16 +205,29 @@ struct ModelsPage: View {
 
                 ForEach(models, id: \.self) { m in
                     HStack(spacing: 8) {
-                        Text(m)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundColor(Theme.foreground(scheme))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        if let mapped = upstream.modelMap[m], !mapped.isEmpty {
-                            TagChip(text: "→ \(mapped)", color: Theme.violet)
-                        } else {
-                            TagChip(text: "直通", color: Theme.muted(scheme))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(m)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundColor(Theme.foreground(scheme))
+                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                if let mapped = upstream.modelMap[m], !mapped.isEmpty {
+                                    TagChip(text: "→ \(mapped)", color: Theme.violet)
+                                } else {
+                                    TagChip(text: "直通", color: Theme.muted(scheme))
+                                }
+                                if upstream.hiddenModels.contains(m) {
+                                    TagChip(text: "已隐藏", color: Theme.danger)
+                                }
+                            }
                         }
+                        Spacer(minLength: 6)
+                        Toggle("", isOn: Binding(
+                            get: { upstream.hiddenModels.contains(m) },
+                            set: { on in setHidden(m, on) }
+                        ))
+                        .labelsHidden()
+                        .scaleEffect(0.75)
                     }
                 }
             }
@@ -273,8 +309,24 @@ struct ModelsPage: View {
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
+                GlassDivider()
+                Text("右侧开关是「隐藏」：隐藏后该模型不再出现在客户端拉到的 /v1/models 列表里，但客户端直接点名调用仍然可用——隐藏是少广告，不是封禁。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func setHidden(_ model: String, _ hidden: Bool) {
+        var list = upstream.hiddenModels
+        if hidden {
+            if !list.contains(model) { list.append(model) }
+        } else {
+            list.removeAll { $0 == model }
+        }
+        upstream.hiddenModels = list
+        upstream.save()
     }
 }
 
