@@ -357,7 +357,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.6.0 · 本地 iOS")
+                Text("v1.6.1 · 本地 iOS")
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -1819,12 +1819,41 @@ struct ContentView: View {
                 }
             }
 
+            PanelCard(title: "诊断", icon: "stethoscope") {
+                Text("出问题时把日志导出给开发者，文件开头会带上版本、服务状态和上游状态。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.muted(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Button {
+                        goto(.runtimeLog)
+                    } label: {
+                        ActionCapsule(text: "去系统日志", symbol: "text.alignleft", prominent: true)
+                    }
+                    .glassButton()
+
+                    Button {
+                        goto(.selfTest)
+                    } label: {
+                        ActionCapsule(text: "自检", symbol: "checkmark.seal", prominent: false)
+                    }
+                    .glassButton()
+                }
+
+                GlassDivider()
+
+                InfoRow(label: "日志条数", value: "\(engine.logs.count) 条")
+                InfoRow(label: "保留窗口", value: "最近 \(GatewayEngine.logRetentionDays) 天")
+                InfoRow(label: "服务", value: engine.isRunning ? "运行中 · :\(engine.appliedPort)" : "未运行")
+            }
+
             PanelCard {
                 Text("关于")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.6.0")
+                keyValue("版本", "1.6.1")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
