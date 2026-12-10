@@ -357,7 +357,7 @@ struct ContentView: View {
                 Text("WorkBuddy 网关")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
-                Text("v1.4.0 · 本地 iOS")
+                Text("v1.4.1 · 本地 iOS")
                     .font(.system(size: 11.5))
                     .foregroundColor(Theme.muted(scheme))
             }
@@ -725,9 +725,14 @@ struct ContentView: View {
 
                 Menu {
                     Button {
-                        startOAuth()
+                        startLogin(qr: false)
                     } label: {
                         Label("浏览器登录（推荐）", systemImage: "safari")
+                    }
+                    Button {
+                        startLogin(qr: true)
+                    } label: {
+                        Label("扫码登录", systemImage: "qrcode")
                     }
                     Button {
                         startAdding()
@@ -1123,7 +1128,7 @@ struct ContentView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 24)
-                Button { startOAuth() } label: {
+                Button { startLogin(qr: false) } label: {
                     ActionCapsule(text: "重新登录", symbol: "arrow.clockwise")
                 }
                 .glassButton()
@@ -1158,8 +1163,8 @@ struct ContentView: View {
         .background(Theme.background(scheme).ignoresSafeArea())
     }
 
-    private func startOAuth() {
-        showQR = false
+    private func startLogin(qr: Bool) {
+        showQR = qr
         login.start(base: upstream.baseURL.isEmpty ? "https://www.workbuddy.cn" : upstream.baseURL)
         loginSheetOpen = true
     }
@@ -1771,7 +1776,7 @@ struct ContentView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(Theme.foreground(scheme))
                 Divider().opacity(0.3)
-                keyValue("版本", "1.4.0")
+                keyValue("版本", "1.4.1")
                 keyValue("作者", "一念花开")
                 keyValue("构建", "TrollStore / adhoc")
                 keyValue("仓库", "workbuddy-ios-gateway")
