@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Talks to the WorkBuddy / Trae remote API and turns it into plain values the
 /// gateway can forward as OpenAI-shaped JSON.
@@ -240,6 +241,212 @@ final class UpstreamClient {
     /// the body for the profile card rather than a pass/fail verdict.
     func fetchUserInfo(completion: @escaping (ProbeResult) -> Void) {
         getJSON("api/v1/userinfo", completion: completion)
+    }
+
+    // MARK: - daily check-in
+
+    /// Result of one manual check-in attempt.
+    struct CheckinOutcome {
+        var ok = false
+        var alreadyCheckedIn = false
+        var unavailable = false
+        var credits: Double = 0
+        var extraCredits: Double = 0
+        var message = ""
+        var httpStatus = 0
+        var rawBody = ""
+        var phase = ""
+    }
+
+    /// Trae's check-in lives on a different origin and a different auth scheme
+    /// than the chat API: `api.trae.cn`, header `Cloud-IDE-JWT` instead of
+    /// `Bearer`, plus a 16-digit numeric device id.
+    ///
+    /// Two-phase by design, mirroring the official desktop client: query
+    /// `checkin_credits/status` first (it answers `enable` / `checked_in` /
+    /// `did_checked_in`), then only POST `claim` when the day is still open.
+    ///
+    /// Scope: runs once per tap. No scheduler, no retry loop, and the derived
+    /// device id is stable per account — rotating it would defeat the upstream's
+    /// "one account per device per day" rule.
+    func checkin(uid: String,
+                 deviceID: String,
+                 completion: @escaping (CheckinOutcome) -> Void) {
+        let did = UpstreamClient.checkinDeviceID(explicit: deviceID, uid: uid)
+        let base = "https://api.trae.cn"
+        let payload = Data(#"{"req_source":1}"#.utf8)
+
+        func post(_ path: String, _ done: @escaping ([String: Any]?, Int, String) -> Void) {
+            guard let url = URL(string: base + path) else {
+                done(nil, 0, "地址无效")
+                return
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.httpBody = payload
+            req.timeoutInterval = 30
+            for (k, v) in checkinHeaders(did: did) {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            URLSession.shared.dataTask(with: req) { data, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if let error = error {
+                    done(nil, status, "网络错误：\(error.localizedDescription)")
+                    return
+                }
+                guard let data = data else {
+                    done(nil, status, "空响应")
+                    return
+                }
+                let body = String(data: data, encoding: .utf8) ?? ""
+                done(UpstreamClient.jsonObject(body), status, body)
+            }.resume()
+        }
+
+        post("/trae/api/v2/ug/checkin_credits/status") { obj, status, raw in
+            var out = CheckinOutcome()
+            out.httpStatus = status
+            out.phase = "status"
+            out.rawBody = String(raw.prefix(1500))
+
+            guard let obj = obj else {
+                out.message = "状态查询失败 HTTP \(status)"
+                completion(out)
+                return
+            }
+            if let code = UpstreamClient.num(obj["code"]), code != 0 {
+                out.message = "状态查询被拒 (code=\(Int(code)))"
+                completion(out)
+                return
+            }
+            let enable = obj["enable"] as? Bool ?? false
+            let checked = obj["checked_in"] as? Bool ?? false
+            out.credits = UpstreamClient.num(obj["credits"]) ?? 0
+            out.extraCredits = UpstreamClient.num(obj["extra_credits"]) ?? 0
+
+            if !enable {
+                out.unavailable = true
+                out.message = "官方未开放每日签到"
+                completion(out)
+                return
+            }
+            if checked {
+                out.ok = true
+                out.alreadyCheckedIn = true
+                out.message = "今日已签到"
+                completion(out)
+                return
+            }
+            if let didChecked = obj["did_checked_in"] as? Bool, didChecked {
+                out.message = "该设备今日已为其他账号签到"
+                completion(out)
+                return
+            }
+
+            post("/trae/api/v2/ug/checkin_credits/claim") { obj2, status2, raw2 in
+                var claimed = out
+                claimed.phase = "claim"
+                claimed.httpStatus = status2
+                claimed.rawBody = String(raw2.prefix(1500))
+
+                guard let obj2 = obj2 else {
+                    claimed.message = "领取失败 HTTP \(status2)"
+                    completion(claimed)
+                    return
+                }
+                if let code = UpstreamClient.num(obj2["code"]), code != 0 {
+                    switch Int(code) {
+                    case 9095:
+                        claimed.message = "该设备今日已为其他账号签到（9095）"
+                    case 9074:
+                        claimed.message = "需重新授权登录，或填写客户端 did（9074）"
+                    default:
+                        claimed.message = "领取被拒 (code=\(Int(code)))"
+                    }
+                    completion(claimed)
+                    return
+                }
+                claimed.ok = true
+                if let c = UpstreamClient.num(obj2["credits"]) { claimed.credits = c }
+                if let e = UpstreamClient.num(obj2["extra_credits"]) { claimed.extraCredits = e }
+                let total = claimed.credits + claimed.extraCredits
+                claimed.message = total > 0
+                    ? "签到成功 +\(UpstreamClient.trimZero(total)) credits"
+                    : "签到成功"
+                completion(claimed)
+            }
+        }
+    }
+
+    static let traeVersion = "3.4.28"
+    static let traeUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        + "TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36"
+
+    private func checkinHeaders(did: String) -> [String: String] {
+        [
+            "Content-Type": "application/json",
+            "Authorization": "Cloud-IDE-JWT \(config.accessToken)",
+            "X-Device-Id": did,
+            "X-Device-Type": "linux",
+            "X-Os-Version": "Linux",
+            "X-App-Version": UpstreamClient.traeVersion,
+            "X-Rust-Request-Timeout": "30000",
+            "Origin": "https://work.trae.cn",
+            "User-Agent": UpstreamClient.traeUA,
+            "Sec-Fetch-Site": "same-site",
+            "Sec-Fetch-Mode": "no-cors",
+            "Sec-Fetch-Dest": "empty",
+            "Accept-Language": "en-US",
+            "Priority": "u=4, i"
+        ]
+    }
+
+    /// Reproduces the reference implementation's derived did: explicit numeric
+    /// id wins, otherwise sha256("trae-checkin-did:" + uid) folded into 16
+    /// digits (first 1–9, rest 0–9). Stable per account, never rotated.
+    static func checkinDeviceID(explicit: String, uid: String) -> String {
+        let e = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
+        if e.count == 16, e.allSatisfy({ $0.isNumber }) { return e }
+        let seed = uid.isEmpty ? explicit : uid
+        return deriveNumericID(seed: seed)
+    }
+
+    static func deriveNumericID(seed: String) -> String {
+        let digest = SHA256.hash(data: Data(("trae-checkin-did:" + seed).utf8))
+        let bytes = Array(digest)
+        var v1 = bytes[0..<8].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        var v2 = bytes[8..<16].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+
+        var chars = [Character](repeating: "0", count: 16)
+        chars[0] = Character(UnicodeScalar(UInt8(49 + (v1 % 9)))!)
+        v1 /= 9
+        for i in 1..<8 {
+            chars[i] = Character(UnicodeScalar(UInt8(48 + (v1 % 10)))!)
+            v1 /= 10
+        }
+        for i in 8..<16 {
+            chars[i] = Character(UnicodeScalar(UInt8(48 + (v2 % 10)))!)
+            v2 /= 10
+        }
+        return String(chars)
+    }
+
+    static func jsonObject(_ raw: String) -> [String: Any]? {
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    static func num(_ v: Any?) -> Double? {
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String, let d = Double(s) { return d }
+        return nil
+    }
+
+    static func trimZero(_ d: Double) -> String {
+        if d == d.rounded() { return String(Int(d)) }
+        return String(format: "%.1f", d)
     }
 
     // MARK: - models
